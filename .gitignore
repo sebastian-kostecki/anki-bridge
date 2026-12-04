@@ -1,0 +1,9 @@
+# 10xDevs toolkit (installed by 10x-cli, restore with `10x sync --all`)
+/.10x-cli.json
+/.claude/.10x-cli-manifest.json
+/.claude/skills/10x-*/
+/.claude/skills/pack-init/
+/.claude/skills/setup-cicd/
+/.claude/skills/tf-registry/
+/.claude/prompts/
+/.claude/config-templates/
