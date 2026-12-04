@@ -7,3 +7,24 @@
 /.claude/skills/tf-registry/
 /.claude/prompts/
 /.claude/config-templates/
+
+# Secrets and deployment-specific files
+.env
+.env.*
+!.env.example
+docker-compose.override.yml
+
+# Collection data: never commit real cards or media
+data/
+*.anki2
+*.anki2-*
+*.anki21
+*.anki21b
+*.apkg
+*.colpkg
+*.media.db2
+*.media/
+
+# Python
+__pycache__/
+*.pyc

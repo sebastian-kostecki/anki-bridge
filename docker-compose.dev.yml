@@ -1,0 +1,13 @@
+# Development overlay, used together with docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+
+services:
+  anki-sync:
+    image: anki-bridge-sync:dev
+    ports:
+      # Localhost only: the sync server speaks plain HTTP.
+      - "127.0.0.1:${DEV_SYNC_PORT:-8080}:${SYNC_PORT:-8080}"
+    networks:
+      # anki-internal has no route out, so publishing a port needs a second network.
+      - anki-internal
+      - default

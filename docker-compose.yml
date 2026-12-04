@@ -1,0 +1,41 @@
+# Production shape. No published ports and nothing host-specific: add those in
+# docker-compose.override.yml (git-ignored).
+# Local development:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+
+name: anki-bridge
+
+# The only place where the anki package version is pinned. It must match the
+# version of the desktop client; update server and clients together.
+x-anki-version: &anki-version "26.09.5"
+
+services:
+  anki-sync:
+    container_name: anki-sync
+    image: ghcr.io/${GHCR_OWNER:-sebastian-kostecki}/anki-bridge-sync:${IMAGE_TAG:-latest}
+    build:
+      context: ./sync
+      args:
+        ANKI_VERSION: *anki-version
+    restart: unless-stopped
+    mem_limit: 192m
+    # Listed one by one so that other secrets in .env never reach this container.
+    environment:
+      SYNC_USER1: ${SYNC_USER1:?set SYNC_USER1 in .env, see .env.example}
+      PASSWORDS_HASHED: ${PASSWORDS_HASHED:-1}
+      SYNC_BASE: ${SYNC_BASE:-/data}
+      SYNC_HOST: ${SYNC_HOST:-0.0.0.0}
+      SYNC_PORT: ${SYNC_PORT:-8080}
+      MAX_SYNC_PAYLOAD_MEGS: ${MAX_SYNC_PAYLOAD_MEGS:-100}
+    volumes:
+      - sync-data:/data
+    networks:
+      - anki-internal
+
+networks:
+  anki-internal:
+    name: anki-internal
+    internal: true
+
+volumes:
+  sync-data:
