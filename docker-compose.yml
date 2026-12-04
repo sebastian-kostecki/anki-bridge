@@ -19,6 +19,9 @@ services:
         ANKI_VERSION: *anki-version
     restart: unless-stopped
     mem_limit: 192m
+    # The server does not handle SIGTERM as PID 1; an init process lets
+    # "docker stop" end it at once instead of killing it after the timeout.
+    init: true
     # Listed one by one so that other secrets in .env never reach this container.
     environment:
       SYNC_USER1: ${SYNC_USER1:?set SYNC_USER1 in .env, see .env.example}

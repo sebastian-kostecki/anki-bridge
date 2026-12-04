@@ -1,0 +1,3 @@
+# LF everywhere, also with core.autocrlf=true: scripts and files copied into
+# Linux containers break with CRLF.
+* text=auto eol=lf
