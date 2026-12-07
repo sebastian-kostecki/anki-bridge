@@ -382,15 +382,15 @@ Nothing is deployed yet, so the changed `search_notes` shape and `why` values br
 
 #### Automated
 
-- [x] 3.1 Statistics and server tests pass
-- [x] 3.2 Full suite passes
+- [x] 3.1 Statistics and server tests pass — 48befab
+- [x] 3.2 Full suite passes — 48befab
 
 ### Phase 4: Re-download of the working copy
 
 #### Automated
 
-- [ ] 4.1 Sync tests pass
-- [ ] 4.2 Full suite passes
+- [x] 4.1 Sync tests pass
+- [x] 4.2 Full suite passes
 
 ### Phase 5: Documents and verification
 

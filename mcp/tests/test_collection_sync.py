@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -100,11 +101,30 @@ def test_wiped_working_copy_is_downloaded_again(tmp_path, sync_server, desktop):
     assert working.sync_now()["action"] == DOWNLOADED
 
 
-def test_schema_change_on_desktop_is_never_resolved_here(
-    tmp_path, sync_server, desktop
+def test_schema_change_on_desktop_is_downloaded(
+    tmp_path, sync_server, desktop, caplog
 ):
     working = copy_of(tmp_path / "copy", sync_server)
     working.sync_now()
+    desktop.change_schema()
+    desktop.add("two")
+    desktop.sync()
+
+    with caplog.at_level(logging.INFO, logger="anki_bridge.collection"):
+        with working.session() as col:
+            assert col.note_count() == 2
+
+    assert "downloading the collection" in caplog.text
+
+
+def test_unsynced_note_survives_a_schema_change(tmp_path, sync_server, desktop):
+    working = copy_of(tmp_path / "copy", sync_server)
+    working.sync_now()
+    col = Collection(str(tmp_path / "copy" / "collection.anki2"))
+    note = col.new_note(col.models.by_name("Basic"))
+    note["Front"] = "local only"
+    col.add_note(note, 1)
+    col.close()
     desktop.change_schema()
     desktop.add("two")
     desktop.sync()
@@ -114,7 +134,7 @@ def test_schema_change_on_desktop_is_never_resolved_here(
             with working.session():
                 pytest.fail("the operation must not run")
 
-    assert fronts(tmp_path / "copy") == ["one"]
+    assert fronts(tmp_path / "copy") == ["local only", "one"]
 
 
 def test_a_copy_with_data_is_never_uploaded(tmp_path, desktop, sync_server):
@@ -136,10 +156,9 @@ def test_a_copy_with_data_is_never_uploaded(tmp_path, desktop, sync_server):
     assert fronts(tmp_path / "copy") == ["one"]
 
 
-def test_a_synced_copy_without_cards_is_not_downloaded_over(
+def test_a_synced_copy_without_cards_is_downloaded_again(
     tmp_path, sync_server, desktop
 ):
-    """Anki would allow a download here, but this is not a first start."""
     working = copy_of(tmp_path / "copy", sync_server)
     working.sync_now()
     desktop.col.remove_notes(desktop.col.find_notes(""))
@@ -149,10 +168,8 @@ def test_a_synced_copy_without_cards_is_not_downloaded_over(
     desktop.add("two")
     desktop.sync()
 
-    with pytest.raises(FullSyncRequired):
-        working.sync_now()
-
-    assert fronts(tmp_path / "copy") == []
+    assert working.sync_now()["action"] == DOWNLOADED
+    assert fronts(tmp_path / "copy") == ["two"]
 
 
 def test_unsynced_local_data_is_not_overwritten(tmp_path, sync_server, desktop):

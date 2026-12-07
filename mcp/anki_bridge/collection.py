@@ -1,9 +1,10 @@
 """Working copy of the collection: one process-wide lock, sync before and after.
 
 The working copy is disposable. The only full sync ever performed is a full
-DOWNLOAD into an empty working copy (first start or wiped volume). There is no
-code path that uploads a collection; every other full-sync requirement fails
-with FullSyncRequired.
+DOWNLOAD into a working copy that holds nothing unsynced: a first start, a
+wiped volume, or a schema change made elsewhere. There is no code path that
+uploads a collection. A copy with unsynced changes, or a server whose
+collection is empty, needs a person: FullSyncRequired.
 """
 
 from __future__ import annotations
@@ -28,12 +29,23 @@ logger = logging.getLogger(__name__)
 UP_TO_DATE = "up_to_date"
 DOWNLOADED = "downloaded"
 
+# What the library asks for when a download can resolve it. FULL_UPLOAD (the
+# server's collection is empty) is deliberately not here.
+_DOWNLOADABLE = (SyncOutput.FULL_SYNC, SyncOutput.FULL_DOWNLOAD)
+
 _FULL_SYNC_MESSAGE = (
-    "A full sync would be needed and this service never performs one on a "
-    "collection that has data. Check the collection in Anki desktop and sync "
-    "it. After a note type or other schema change, also delete the anki-mcp "
-    "working copy volume so that it is downloaded again."
+    "A full sync is needed and this service cannot do it without losing data: "
+    "either the anki-mcp working copy holds unsynced changes or the sync "
+    "server's collection is empty. Check the collection in Anki desktop and "
+    "sync it; if the working copy's changes can be discarded, delete its "
+    "volume so that it is downloaded again."
 )
+
+
+def _nothing_unsynced(col: Collection) -> bool:
+    """True when replacing the working copy with a download loses nothing."""
+    # mod equals ls (last sync) until something is changed locally.
+    return _is_pristine(col) or bool(col.db.scalar("select mod = ls from col"))
 
 
 def _is_pristine(col: Collection) -> bool:
@@ -112,7 +124,7 @@ class WorkingCopy:
             if out.required == SyncOutput.NO_CHANGES:
                 self._wait_for_media(col)
                 return UP_TO_DATE
-            if out.required == SyncOutput.FULL_DOWNLOAD and _is_pristine(col):
+            if out.required in _DOWNLOADABLE and _nothing_unsynced(col):
                 self._full_download(col, out.server_media_usn)
                 return DOWNLOADED
         except NetworkError as error:
@@ -129,7 +141,7 @@ class WorkingCopy:
         raise FullSyncRequired(_FULL_SYNC_MESSAGE)
 
     def _full_download(self, col: Collection, server_media_usn: int) -> None:
-        logger.info("empty working copy: downloading the collection")
+        logger.info("nothing unsynced here: downloading the collection")
         col.close_for_full_sync()
         try:
             col.full_upload_or_download(
