@@ -11,3 +11,10 @@ services:
       # anki-internal has no route out, so publishing a port needs a second network.
       - anki-internal
       - default
+
+  anki-mcp:
+    image: anki-bridge-mcp:dev
+    ports:
+      # Localhost only. MCP_BASE_URL and the OAuth callback URL must use the
+      # same port.
+      - "127.0.0.1:${DEV_MCP_PORT:-8000}:8000"

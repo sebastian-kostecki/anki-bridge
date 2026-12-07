@@ -35,10 +35,55 @@ services:
     networks:
       - anki-internal
 
+  anki-mcp:
+    container_name: anki-mcp
+    image: ghcr.io/${GHCR_OWNER:-sebastian-kostecki}/anki-bridge-mcp:${IMAGE_TAG:-latest}
+    build:
+      context: ./mcp
+      args:
+        ANKI_VERSION: *anki-version
+    restart: unless-stopped
+    mem_limit: 384m
+    init: true
+    depends_on:
+      - anki-sync
+    # Empty values are allowed here so that the sync server can run on its own;
+    # anki-mcp itself refuses to start while a required one is missing.
+    environment:
+      SYNC_URL: http://anki-sync:${SYNC_PORT:-8080}/
+      ANKI_SYNC_USER: ${ANKI_SYNC_USER:-}
+      ANKI_SYNC_PASSWORD: ${ANKI_SYNC_PASSWORD:-}
+      MCP_BASE_URL: ${MCP_BASE_URL:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      ALLOWED_GITHUB_LOGINS: ${ALLOWED_GITHUB_LOGINS:-}
+      ALLOWED_REDIRECT_URIS: ${ALLOWED_REDIRECT_URIS:-}
+      # Anki stores the client's UTC offset in the collection, so this must be
+      # the time zone you study in.
+      TZ: ${TZ:-}
+      PARENT_DECK: ${PARENT_DECK:-}
+      NOTE_TYPE: ${NOTE_TYPE:-}
+      FIELD_FRONT: ${FIELD_FRONT:-}
+      FIELD_BACK: ${FIELD_BACK:-}
+      FIELD_AUDIO_TEXT: ${FIELD_AUDIO_TEXT:-}
+      FIELD_AUDIO_FILE: ${FIELD_AUDIO_FILE:-}
+      PHRASE_TAGS: ${PHRASE_TAGS:-}
+      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-}
+    volumes:
+      - mcp-data:/data/collection
+      - mcp-auth:/data/auth
+    networks:
+      - anki-internal
+      # anki-internal has no route out; GitHub OAuth needs one.
+      - outbound
+
 networks:
   anki-internal:
     name: anki-internal
     internal: true
+  outbound:
 
 volumes:
   sync-data:
+  mcp-data:
+  mcp-auth:

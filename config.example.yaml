@@ -1,0 +1,31 @@
+# Collection model, shown with the defaults. Optional.
+#
+# Each key can also be set as an upper-case environment variable (PARENT_DECK,
+# PHRASE_TAGS as a comma-separated list, ...), which wins over this file.
+# To use a file with Docker, copy it to config.yaml and add to
+# docker-compose.override.yml:
+#
+#   services:
+#     anki-mcp:
+#       volumes:
+#         - ./config.yaml:/app/config.yaml:ro
+
+parent_deck: Angielski
+note_type: Basic + Audio
+field_front: Front
+field_back: Back
+field_audio_text: Audio
+field_audio_file: Nagranie
+phrase_tags:
+  - slowa
+  - slowo
+  - zwrot
+  - zwroty
+  - fraza
+  - lacznik
+  - zamiennik
+  - brakowalo
+  - naturalniej
+  - kolokacja
+# Minimum score (0-100) at which find_similar reports a note.
+similarity_threshold: 85

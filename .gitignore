@@ -25,6 +25,13 @@ data/
 *.media.db2
 *.media/
 
+# Local configuration
+config.yaml
+
 # Python
 __pycache__/
 *.pyc
+*.egg-info/
+build/
+.venv/
+.pytest_cache/

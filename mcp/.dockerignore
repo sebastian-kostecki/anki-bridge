@@ -1,0 +1,5 @@
+# Only the package and pyproject.toml belong in the image.
+*
+!pyproject.toml
+!anki_bridge
+**/__pycache__

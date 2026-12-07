@@ -1,0 +1,59 @@
+"""Print daily_phrases for a COPY of a collection file. No sync, no network.
+
+    python -m anki_bridge.preview /path/to/copy/collection.anki2 [--week]
+
+Never point this at the collection Anki uses: opening a collection can modify it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+# anki.collection must be imported before other anki modules.
+from anki.collection import Collection
+
+from . import phrases, stats
+from .config import load_settings
+from .errors import BridgeError
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("collection", type=Path, help="copy of collection.anki2")
+    parser.add_argument("--date", type=dt.date.fromisoformat, default=dt.date.today())
+    parser.add_argument("--n", type=int, default=8)
+    parser.add_argument("--week", action="store_true", help="also print week_stats")
+    args = parser.parse_args(argv)
+    # Anki would silently create an empty collection for a wrong path.
+    if not args.collection.is_file():
+        sys.exit(f"No such file: {args.collection}")
+
+    settings = load_settings()
+    col = Collection(str(args.collection))
+    try:
+        pool = phrases.candidates(col, settings, args.date.isoformat())
+        failed = sum(p.why == phrases.WHY_FAILED for p in pool)
+        expressions = sum(phrases.is_expression(p.en) for p in pool)
+        print(
+            f"candidates: {len(pool)} (failed: {failed}, "
+            f"fresh: {len(pool) - failed}, expressions: {expressions})"
+        )
+        for item in phrases.daily_phrases(col, settings, args.date, args.n):
+            print(f"  {item['en']}  |  {item['pl']}  |  {item['why']}")
+        if args.week:
+            week = stats.week_stats(
+                col, settings, args.date - dt.timedelta(days=6), args.date
+            )
+            print(json.dumps(week, ensure_ascii=False, indent=2))
+    except BridgeError as error:
+        sys.exit(f"{error.code}: {error}")
+    finally:
+        col.close()
+
+
+if __name__ == "__main__":
+    main()

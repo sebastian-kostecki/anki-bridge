@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anki-bridge"
+version = "0.1.0"
+description = "MCP server for an Anki collection synced with a self-hosted sync server"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    # No version here on purpose: it is pinned once, in docker-compose.yml.
+    "anki",
+    # auth.py overrides a method of the GitHub provider: re-run the auth tests
+    # on every upgrade.
+    "fastmcp==4.2.7",
+    "PyYAML==6.0.4",
+    "rapidfuzz==3.14.7",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[tool.setuptools]
+packages = ["anki_bridge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
