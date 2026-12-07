@@ -22,8 +22,11 @@ _BLOCK_TAGS = frozenset(
     "br div p li ul ol tr table hr h1 h2 h3 h4 h5 h6 blockquote".split()
 )
 _ALWAYS_SKIPPED = frozenset({"style", "script"})
+_STRUCK_TAGS = frozenset({"s", "strike", "del"})
 _MEDIA_REFERENCE = re.compile(r"\[(?:sound|anki):[^\]]*\]")
 _BRACKETED = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+# {{c1::word}} or {{c1::word::hint}}
+_CLOZE = re.compile(r"\{\{c\d+::(.*?)(?:::.*?)?\}\}", re.DOTALL)
 
 
 class _TextExtractor(HTMLParser):
@@ -32,10 +35,23 @@ class _TextExtractor(HTMLParser):
         self._skip = skip | _ALWAYS_SKIPPED
         self._skip_depth = 0
         self._bold_depth = 0
+        self._struck_depth = 0
+        self._small_depth = 0
         self.parts: list[str] = []
         self.bold: list[list[str]] = []
+        self.struck: list[list[str]] = []
+        # Per <small>: (is bold, text) in document order.
+        self.small: list[list[tuple[bool, str]]] = []
 
     def handle_starttag(self, tag, attrs):
+        if tag in _STRUCK_TAGS:
+            if not self._struck_depth:
+                self.struck.append([])
+            self._struck_depth += 1
+        elif tag == "small":
+            if not self._small_depth:
+                self.small.append([])
+            self._small_depth += 1
         if tag in _BLOCK_TAGS:
             self._add("\n")
         elif tag in self._skip:
@@ -46,6 +62,10 @@ class _TextExtractor(HTMLParser):
             self._bold_depth += 1
 
     def handle_endtag(self, tag):
+        if tag in _STRUCK_TAGS:
+            self._struck_depth = max(0, self._struck_depth - 1)
+        elif tag == "small":
+            self._small_depth = max(0, self._small_depth - 1)
         if tag in _BLOCK_TAGS:
             self._add("\n")
         elif tag in self._skip:
@@ -63,6 +83,10 @@ class _TextExtractor(HTMLParser):
         self.parts.append(text)
         if self._bold_depth:
             self.bold[-1].append(text)
+        if self._struck_depth:
+            self.struck[-1].append(text)
+        if self._small_depth:
+            self.small[-1].append((self._bold_depth > 0, text))
 
 
 def _extract(html: str, skip: frozenset[str] = frozenset()) -> _TextExtractor:
@@ -83,6 +107,18 @@ def html_to_text(html: str) -> str:
     return "\n".join(_lines("".join(_extract(html).parts)))
 
 
+def _one_line(text: str) -> str:
+    return " ".join(_lines(text))
+
+
+def _plain_line(html: str) -> str:
+    return _one_line("".join(_extract(html).parts))
+
+
+def _first_text(spans: list[list[str]]) -> str:
+    return next((text for span in spans if (text := _one_line("".join(span)))), "")
+
+
 def is_sentence(text: str) -> bool:
     """Whether text ends like a sentence. A trailing ellipsis does not count:
     "The thing is..." is a fixed phrase."""
@@ -96,12 +132,9 @@ def english_phrase(back: str) -> str:
     Backs without bold text fall back to their first line, leaving out
     examples, notes and struck-through mistakes.
     """
-    phrase = ""
-    for fragment in _extract(back).bold:
-        if phrase := " ".join(_lines("".join(fragment))):
-            break
+    phrase = _first_text(_extract(back).bold)
     if not phrase:
-        plain = _extract(back, frozenset({"small", "i", "em", "s"}))
+        plain = _extract(back, _STRUCK_TAGS | {"small", "i", "em"})
         phrase = next(iter(_lines("".join(plain.parts))), "")
     return phrase.strip(" /,")
 
@@ -118,6 +151,45 @@ def native_meaning(front: str) -> str:
         if line := " ".join(line.split()):
             return line
     return ""
+
+
+def _key_phrase(back: _TextExtractor) -> tuple[str, str] | None:
+    """(phrase, meaning) of a <small><b>phrase</b> = meaning</small>."""
+    for segments in back.small:
+        key, rest = [], []
+        for bold, text in segments:
+            if bold and not rest:
+                key.append(text)
+            elif key or text.strip():
+                rest.append(text)
+        phrase = _one_line("".join(key)).strip(" /,")
+        after = next(iter(_lines("".join(rest))), "")
+        meaning = after.removeprefix("=").strip()
+        if phrase and after.startswith("=") and meaning:
+            return phrase, meaning
+    return None
+
+
+def read_note(note: Note, settings: Settings) -> dict:
+    """What a note teaches: {en, pl}, plus wrong when it shows a mistake."""
+    if note.note_type()["name"] == settings.cloze_note_type:
+        audio = settings.field_audio_text
+        sentence = _plain_line(note[audio]) if audio in note.keys() else ""
+        if not sentence:
+            text = _CLOZE.sub(r"\1", note[settings.cloze_field_text])
+            sentence = _plain_line(text)
+        return {"en": sentence, "pl": _plain_line(note[settings.cloze_field_hint])}
+
+    front, back = front_and_back(note, settings)
+    parsed = _extract(back)
+    if key := _key_phrase(parsed):
+        en, pl = key
+    else:
+        en, pl = english_phrase(back), native_meaning(front)
+    result = {"en": en, "pl": pl}
+    if wrong := _first_text(parsed.struck):
+        result["wrong"] = wrong
+    return result
 
 
 def normalize_phrase(text: str) -> str:
@@ -161,8 +233,8 @@ def parent_deck_id(col: Collection, settings: Settings) -> int:
 
 def search_notes(
     col: Collection, settings: Settings, query: str, limit: int = 20
-) -> list[dict]:
-    """Notes matching an Anki search, newest first."""
+) -> dict:
+    """{total, notes}: notes matching an Anki search, newest first."""
     if not 1 <= limit <= MAX_NOTES:
         raise ValidationFailed(f"limit must be between 1 and {MAX_NOTES}")
     try:
@@ -186,7 +258,7 @@ def search_notes(
                 "lapses": sum(card.lapses for card in cards),
             }
         )
-    return results
+    return {"total": len(note_ids), "notes": results}
 
 
 def get_notes(col: Collection, ids: Sequence[int]) -> list[dict]:

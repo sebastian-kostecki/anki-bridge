@@ -29,3 +29,16 @@ phrase_tags:
   - kolokacja
 # Minimum score (0-100) at which find_similar reports a note.
 similarity_threshold: 85
+# Note type with a gap in one word, and its fields. Its audio fields have the
+# same names as above.
+cloze_note_type: Luka + Audio
+cloze_field_text: Tekst
+cloze_field_hint: Podpowiedz
+# A card with at least this many lapses is hard.
+hard_lapses: 3
+# A card with an interval of at least this many days is mature.
+mature_ivl: 21
+# Tag of a phrase already used actively.
+active_tag: aktywne
+# Places in daily_phrases kept for mature phrases without that tag; 0 for none.
+passive_n: 2

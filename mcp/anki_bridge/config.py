@@ -23,7 +23,17 @@ _MODEL_KEYS = (
     "field_audio_file",
     "phrase_tags",
     "similarity_threshold",
+    "cloze_note_type",
+    "cloze_field_text",
+    "cloze_field_hint",
+    "hard_lapses",
+    "mature_ivl",
+    "active_tag",
+    "passive_n",
 )
+
+# Integer settings and the smallest value each accepts.
+_MINIMUMS = {"hard_lapses": 1, "mature_ivl": 1, "passive_n": 0}
 
 DEFAULT_PHRASE_TAGS = (
     "slowa",
@@ -58,6 +68,13 @@ class Settings:
     field_audio_file: str = "Nagranie"
     phrase_tags: tuple[str, ...] = DEFAULT_PHRASE_TAGS
     similarity_threshold: float = 85.0
+    cloze_note_type: str = "Luka + Audio"
+    cloze_field_text: str = "Tekst"
+    cloze_field_hint: str = "Podpowiedz"
+    hard_lapses: int = 3
+    mature_ivl: int = 21
+    active_tag: str = "aktywne"
+    passive_n: int = 2
 
     # Server
     sync_url: str = "http://anki-sync:8080/"
@@ -122,6 +139,11 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             values[key] = _as_list(values[key])
     if "similarity_threshold" in values:
         values["similarity_threshold"] = float(values["similarity_threshold"])
+    for key, minimum in _MINIMUMS.items():
+        if key in values:
+            values[key] = int(values[key])
+            if values[key] < minimum:
+                raise ValueError(f"{key.upper()} must be at least {minimum}")
     if "sync_url" in values:
         values["sync_url"] = values["sync_url"].rstrip("/") + "/"
 

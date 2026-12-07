@@ -154,7 +154,7 @@ def test_tools_sync_first(tmp_path, sync_server):
     server = make_server(tmp_path, sync_server)
 
     assert call(server, "sync_now", {})["status"] == "ok"
-    assert call(server, "search_notes", {"query": ""}) == {"result": []}
+    assert call(server, "search_notes", {"query": ""}) == {"total": 0, "notes": []}
 
 
 @pytest.mark.parametrize(

@@ -5,6 +5,7 @@ from anki_bridge.cards import (
     get_notes,
     html_to_text,
     native_meaning,
+    read_note,
     search_notes,
 )
 from anki_bridge.errors import NotFound, ValidationFailed
@@ -58,8 +59,9 @@ def test_search_notes_strips_html_and_orders_newest_first(col, deck, settings):
 
     result = search_notes(col, settings, "deck:Angielski")
 
-    assert [item["id"] for item in result] == [second, first]
-    assert result[1] == {
+    assert result["total"] == 2
+    assert [item["id"] for item in result["notes"]] == [second, first]
+    assert result["notes"][1] == {
         "id": first,
         "front": "znaczenie\nPowiedz",
         "back": "look into\nExample.\nx",
@@ -68,7 +70,8 @@ def test_search_notes_strips_html_and_orders_newest_first(col, deck, settings):
         "interval": 12,
         "lapses": 2,
     }
-    assert len(search_notes(col, settings, "deck:Angielski", limit=1)) == 1
+    limited = search_notes(col, settings, "deck:Angielski", limit=1)
+    assert (limited["total"], len(limited["notes"])) == (2, 1)
 
 
 def test_search_notes_validates_input(col, deck, settings):
@@ -97,3 +100,78 @@ def test_get_notes_reports_missing_ids(col, deck):
         get_notes(col, [note_id, 12345])
     with pytest.raises(ValidationFailed):
         get_notes(col, [])
+
+
+PROMPT = "<br><small style='color:#888'>Powiedz</small>"
+
+
+@pytest.mark.parametrize(
+    ("back", "expected"),
+    [
+        pytest.param(
+            "<b>look into</b><br><br><i>I will look into it.</i><br><small>n</small>",
+            {"en": "look into", "pl": "zbadać"},
+            id="word",
+        ),
+        pytest.param(
+            "<b>I will look into it.</b><br><br>"
+            "<small><b>look into</b> = przyjrzeć się</small>",
+            {"en": "look into", "pl": "przyjrzeć się"},
+            id="key phrase",
+        ),
+        pytest.param(
+            "<b>I have been here.</b><br><br><span style='color:#a33'>Nie: "
+            "<s>I am <i>here</i> since Monday.</s></span><br><small>rule</small>",
+            {
+                "en": "I have been here.",
+                "pl": "zbadać",
+                "wrong": "I am here since Monday.",
+            },
+            id="mistake",
+        ),
+        pytest.param(
+            "<b>It is up to you.</b><br><br><small>was: it depends from you</small>",
+            {"en": "It is up to you.", "pl": "zbadać"},
+            id="note",
+        ),
+        pytest.param(
+            "<b>It is up to you.</b><br><small><b>up to</b> is informal</small>",
+            {"en": "It is up to you.", "pl": "zbadać"},
+            id="small with bold only",
+        ),
+        pytest.param(
+            "<b>It is up to you.</b><br><small>up to = zależy od</small>",
+            {"en": "It is up to you.", "pl": "zbadać"},
+            id="small with equals only",
+        ),
+        pytest.param(
+            "<del>I am agree.</del><br>I agree.",
+            {"en": "I agree.", "pl": "zbadać", "wrong": "I am agree."},
+            id="mistake without bold",
+        ),
+    ],
+)
+def test_read_note_basic(col, deck, settings, back, expected):
+    note_id = deck.add("-", front="zbadać" + PROMPT, back=back)
+
+    assert read_note(col.get_note(note_id), settings) == expected
+
+
+@pytest.mark.parametrize(
+    ("audio", "expected"),
+    [
+        ("<div>I depend on you.</div>", "I depend on you."),
+        ("", "I depend on you, at work."),
+    ],
+)
+def test_read_note_cloze(col, deck, settings, audio, expected):
+    note_id = deck.add_cloze(
+        "I <b>depend</b> {{c1::on}} you, {{c2::at::prep}} work.",
+        "zależę <i>od</i> ciebie",
+        audio=audio,
+    )
+
+    assert read_note(col.get_note(note_id), settings) == {
+        "en": expected,
+        "pl": "zależę od ciebie",
+    }

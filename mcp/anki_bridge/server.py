@@ -65,10 +65,11 @@ def create_server(
         return JSONResponse({"status": "sync_server_unreachable"}, status_code=503)
 
     @mcp.tool(annotations=_READ_ONLY)
-    def search_notes(query: str, limit: int = 20) -> list[dict]:
+    def search_notes(query: str, limit: int = 20) -> dict:
         """Search notes with Anki search syntax, newest first, HTML stripped.
 
-        limit is at most 100.
+        Returns {total, notes}. total counts every match, also beyond limit,
+        which is at most 100.
         """
         return read(lambda col: cards.search_notes(col, settings, query, limit))
 

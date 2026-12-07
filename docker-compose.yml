@@ -69,6 +69,13 @@ services:
       FIELD_AUDIO_FILE: ${FIELD_AUDIO_FILE:-}
       PHRASE_TAGS: ${PHRASE_TAGS:-}
       SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-}
+      CLOZE_NOTE_TYPE: ${CLOZE_NOTE_TYPE:-}
+      CLOZE_FIELD_TEXT: ${CLOZE_FIELD_TEXT:-}
+      CLOZE_FIELD_HINT: ${CLOZE_FIELD_HINT:-}
+      HARD_LAPSES: ${HARD_LAPSES:-}
+      MATURE_IVL: ${MATURE_IVL:-}
+      ACTIVE_TAG: ${ACTIVE_TAG:-}
+      PASSIVE_N: ${PASSIVE_N:-}
     volumes:
       - mcp-data:/data/collection
       - mcp-auth:/data/auth

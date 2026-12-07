@@ -27,7 +27,7 @@ def _variants(phrase: str, separators: str) -> list[str]:
 
 
 def _english(phrase: str) -> list[str]:
-    return _variants(phrase, "/,")
+    return _variants(phrase, "/,;")
 
 
 def _native(meaning: str) -> list[str]:
@@ -59,11 +59,18 @@ def find_similar(
 
     matches = []
     for note_id in sorted({note_id for _, note_id in cards.scope_cards(col, settings)}):
-        front, back = cards.front_and_back(col.get_note(note_id), settings)
-        score = _score(wanted, _english(cards.english_phrase(back)))
+        note = col.get_note(note_id)
+        front, back = cards.front_and_back(note, settings)
+        if note.note_type()["name"] == settings.cloze_note_type:
+            read = cards.read_note(note, settings)
+            sentence, meaning = read["en"], read["pl"]
+        else:
+            # Not read_note: it prefers a key phrase over the sentence.
+            sentence = cards.english_phrase(back)
+            meaning = cards.native_meaning(front)
+        score = _score(wanted, _english(sentence))
         if wanted_native:
-            meaning = _native(cards.native_meaning(front))
-            score = max(score, _score(wanted_native, meaning))
+            score = max(score, _score(wanted_native, _native(meaning)))
         if score >= threshold:
             matches.append(
                 {

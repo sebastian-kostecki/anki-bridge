@@ -53,3 +53,46 @@ def test_missing_server_settings(monkeypatch, tmp_path):
         "ALLOWED_GITHUB_LOGINS",
         "TZ",
     ]
+
+
+def test_phase_2_model_keys_have_defaults(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    settings = load_settings({})
+
+    assert settings.cloze_note_type == "Luka + Audio"
+    assert settings.cloze_field_text == "Tekst"
+    assert settings.cloze_field_hint == "Podpowiedz"
+    assert settings.active_tag == "aktywne"
+    assert (settings.hard_lapses, settings.mature_ivl, settings.passive_n) == (3, 21, 2)
+
+
+def test_phase_2_model_keys_come_from_yaml_and_environment(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("cloze_note_type: Gap\nhard_lapses: 5\nmature_ivl: 30\n")
+
+    settings = load_settings(
+        {
+            "CONFIG_FILE": str(path),
+            "CLOZE_FIELD_TEXT": "Text",
+            "CLOZE_FIELD_HINT": "Hint",
+            "ACTIVE_TAG": "used",
+            "MATURE_IVL": "14",
+            "PASSIVE_N": "0",
+        }
+    )
+
+    assert settings.cloze_note_type == "Gap"
+    assert (settings.cloze_field_text, settings.cloze_field_hint) == ("Text", "Hint")
+    assert settings.active_tag == "used"
+    assert (settings.hard_lapses, settings.mature_ivl, settings.passive_n) == (5, 14, 0)
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [("HARD_LAPSES", "0"), ("MATURE_IVL", "0"), ("PASSIVE_N", "-1")],
+)
+def test_numbers_out_of_range_stop_the_start(monkeypatch, tmp_path, variable, value):
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValueError, match=variable):
+        load_settings({variable: value})

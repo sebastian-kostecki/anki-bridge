@@ -22,6 +22,7 @@ from anki_bridge.config import Settings
 SYNC_USER = "test"
 SYNC_PASSWORD = "synthetic-password"
 FIELDS = ("Front", "Back", "Audio", "Nagranie")
+CLOZE_FIELDS = ("Tekst", "Podpowiedz", "Audio", "Nagranie")
 
 
 class Deck:
@@ -36,6 +37,18 @@ class Deck:
             models.add_field(notetype, models.new_field(name))
         template = models.new_template("Card 1")
         template["qfmt"], template["afmt"] = "{{Front}}", "{{Back}}"
+        models.add_template(notetype, template)
+        models.add_dict(notetype)
+        self._add_cloze_type()
+
+    def _add_cloze_type(self) -> None:
+        models = self.col.models
+        notetype = models.new("Luka + Audio")
+        notetype["type"] = 1  # cloze
+        for name in CLOZE_FIELDS:
+            models.add_field(notetype, models.new_field(name))
+        template = models.new_template("Cloze")
+        template["qfmt"] = template["afmt"] = "{{cloze:Tekst}}"
         models.add_template(notetype, template)
         models.add_dict(notetype)
 
@@ -55,6 +68,25 @@ class Deck:
         note = self.col.new_note(self.col.models.by_name("Basic + Audio"))
         note["Front"] = front or f"{pl}<br><small style='color:#888'>Powiedz</small>"
         note["Back"] = back or f"<b>{en}</b><br><br><i>Example.</i><br><small>x</small>"
+        return self._save(note, tags, deck, state, ivl, lapses)
+
+    def add_cloze(
+        self,
+        text: str,
+        hint: str = "znaczenie",
+        *,
+        audio: str = "",
+        tags: tuple[str, ...] = ("zwrot",),
+        deck: str = "Angielski::Słowa",
+        state: str = "review",
+        ivl: int = 10,
+        lapses: int = 0,
+    ) -> int:
+        note = self.col.new_note(self.col.models.by_name("Luka + Audio"))
+        note["Tekst"], note["Podpowiedz"], note["Audio"] = text, hint, audio
+        return self._save(note, tags, deck, state, ivl, lapses)
+
+    def _save(self, note, tags, deck, state, ivl, lapses) -> int:
         note.tags = list(tags)
         self.col.add_note(note, self.col.decks.id(deck))
         if state != "new":

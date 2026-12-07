@@ -57,3 +57,24 @@ def test_invalid_input(col, settings, notes):
         find_similar(col, settings, " ?! ")
     with pytest.raises(ValidationFailed):
         find_similar(col, settings, "x", threshold=101)
+
+
+def test_a_cloze_note_is_found_by_its_sentence_and_hint(col, deck, settings):
+    note_id = deck.add_cloze("I depend {{c1::on}} you.", "zależę od ciebie")
+
+    assert ids(find_similar(col, settings, "I depend on you")) == [note_id]
+    matches = find_similar(col, settings, "ascertain", native="zależę od ciebie")
+    assert ids(matches) == [note_id]
+
+
+def test_a_key_phrase_card_is_still_found_by_its_sentence(col, deck, settings):
+    back = "<b>I will look into it.</b><br><small><b>look into</b> = zbadać</small>"
+    note_id = deck.add("-", back=back)
+
+    assert ids(find_similar(col, settings, "I will look into it")) == [note_id]
+
+
+def test_semicolons_separate_alternatives(col, deck, settings):
+    note_id = deck.add("make sure; ensure")
+
+    assert ids(find_similar(col, settings, "ensure")) == [note_id]
