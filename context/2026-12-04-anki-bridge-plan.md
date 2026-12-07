@@ -56,7 +56,7 @@ Make an Anki collection available to Claude **without Anki running on a desktop 
 | Repo visibility | Public, MIT | Portfolio project; no secrets in code or images |
 | Phone client | AnkiDroid (2.16+) | Supports a custom sync server |
 | Delete | Not exposed through MCP; only suspend | A wrong tool call must never lose cards |
-| Full sync | Never automatic from the server; stop and report | A full sync from the wrong side overwrites a whole collection |
+| Full sync | Never uploaded by the server. Downloaded only into its own disposable working copy, when that copy holds nothing unsynced; otherwise stop and report | A full upload from the wrong side overwrites a whole collection; a download into the working copy loses nothing, and an unattended client must not wait for a person after every schema change on the desktop |
 | Where results go | Returned to Claude; Claude decides where to store them | The service knows nothing about the user's other tools |
 
 ---
@@ -85,7 +85,7 @@ Every MCP operation: take a process-wide lock → sync from `anki-sync` → do t
 ## Global constraints (hard rules)
 
 - Pin one `anki` package version in one place (`ANKI_VERSION` build arg) and use it for both images. It must match the desktop Anki version. Update server and clients together, never only one side.
-- The server **never** performs a full sync. If a normal sync says a full sync is required, the operation fails with `full_sync_required`; the user resolves it from the desktop.
+- The server **never** uploads a full sync. When a normal sync says a full sync is required, the server downloads the collection again only if the working copy holds nothing unsynced (it is empty, or the last sync back succeeded and nothing changed since), logs the download and goes on. In every other case the operation fails with `full_sync_required` and the user resolves it from the desktop.
 - Note types and card templates are changed **only on the desktop**. MCP tools never touch models, templates or deck options.
 - No delete tools. Suspend only.
 - Never print, log or return secrets (sync password, OAuth secrets, ElevenLabs key).
@@ -124,6 +124,7 @@ The defaults match the author's collection; all of them are config values.
 - `MATURE_IVL=21`: a card with an interval of at least this many days is mature (passive phrases in `daily_phrases`, young/mature split and mature count in `week_stats`).
 - `ACTIVE_TAG=aktywne`: the tag the user gives a phrase once it has been used actively (spoken or written in their own sentence). Notes without it are passive.
 - `PASSIVE_N=2`: places in `daily_phrases` kept for passive phrases; `0` turns the passive group off.
+- `MAX_AUDIO_PER_CALL=30`: the most notes one call of `record_audio` (or `add_cards`) records, a cost limit for the paid TTS API.
 
 ### Reading cards
 
@@ -152,8 +153,10 @@ All tools sync first. All return JSON. Errors are explicit (`full_sync_required`
 | `update_note` | `id`, `fields` (front, back, audio text only) | updated note | The audio file field changes only through `record_audio` |
 | `suspend` / `unsuspend` | `note_ids` | counts | All cards of the notes |
 | `add_tags` / `remove_tags` | `note_ids`, `tags` | counts | |
-| `record_audio` | `note_ids` or `query` (default: notes with an empty audio file field) | `{recorded, skipped, failed}` | ElevenLabs, no interactive review |
+| `record_audio` | `note_ids` or `query` (default: notes with an empty audio file field), `dry_run` (default false) | `{recorded, skipped, failed, remaining}` | ElevenLabs, no interactive review. At most `MAX_AUDIO_PER_CALL` notes per call; `remaining` counts the rest. `dry_run` only counts, so the caller sees the cost first |
 | `sync_now` | none | sync result | Diagnostics |
+
+Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `mature`, `by_deck` and `by_note_type`; `today_status` `forecast` and `studied`. Callers must accept their absence until then.
 
 ### `daily_phrases` rules
 
@@ -231,11 +234,11 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 ### Phase 2. MCP server, read-only, locally (1–2 evenings)
 
 - [ ] `mcp/` package: FastMCP app, Streamable HTTP on `:8000`, `/health` endpoint.
-- [ ] Collection wrapper: working copy in a volume, process-wide lock, sync before/after every operation through `anki-internal` (`http://anki-sync:8080/`). Use the sync API of the pinned `anki` version (`sync_login`, `sync_collection`, media sync); verify the exact calls against that version's pylib. On "full sync required": raise `full_sync_required`, do nothing else.
+- [ ] Collection wrapper: working copy in a volume, process-wide lock, sync before/after every operation through `anki-internal` (`http://anki-sync:8080/`). Use the sync API of the pinned `anki` version (`sync_login`, `sync_collection`, media sync); verify the exact calls against that version's pylib. On "full sync required": download again when the working copy holds nothing unsynced (see the global constraints), otherwise raise `full_sync_required` and do nothing else.
 - [ ] Config loader (env + `config.yaml`) for the collection model above.
-- [ ] Tools: `search_notes`, `get_notes`, `week_stats`, `daily_phrases`, `today_status`, `find_similar`, `sync_now`.
+- [ ] Tools: `search_notes`, `get_notes`, `week_stats`, `daily_phrases`, `today_status`, `find_similar`, `sync_now`; `week_stats` and `today_status` without the fields that come in phase 6.
 - [ ] OAuth with the GitHub provider; allowlist from `ALLOWED_GITHUB_LOGINS`.
-- [ ] Tests (pytest) on a synthetic collection built in the test: `daily_phrases` rules, HTML stripping, reading every back variant (key phrase preferred over the bold sentence), cloze notes excluded from `daily_phrases` and read from their own fields in `week_stats`, the passive group (`ACTIVE_TAG` excludes a note, `PASSIVE_N` places kept also when failed cards could fill the list, empty places filled by more passive items, the expression rule never drops passive items below `PASSIVE_N`, `PASSIVE_N=0` turns it off), `week_stats` ratings, `HARD_LAPSES`, minutes, young/mature retention, `mature` at the start and end of a past range, `by_deck` and `by_note_type`, `today_status` (queue with deck limits, overdue, `done`, `studied.new` only for first answers, forecast, `new_waiting`, `last_review` `null` on an empty collection), `search_notes` total, similarity threshold, full-sync guard, auth rejection.
+- [ ] Tests (pytest) on a synthetic collection built in the test: `daily_phrases` rules, HTML stripping, reading every back variant (key phrase preferred over the bold sentence), cloze notes excluded from `daily_phrases` and read from their own fields in `week_stats`, the passive group (`ACTIVE_TAG` excludes a note, `PASSIVE_N` places kept also when failed cards could fill the list, empty places filled by more passive items, the expression rule never drops passive items below `PASSIVE_N`, `PASSIVE_N=0` turns it off), `week_stats` ratings, `HARD_LAPSES`, minutes, young/mature retention, `today_status` (queue with deck limits, overdue, `done`, `new_waiting`, `last_review` `null` on an empty collection), `search_notes` total, similarity threshold, full-sync guard (download again only with nothing unsynced, otherwise fail), auth rejection.
 - [ ] Manual check with MCP Inspector and Claude Code against the local stack.
 
 **Done when:** tests pass; `daily_phrases` on a local copy of a real collection gives a sensible list (the copy never leaves the machine); a request without a token gets 401.
@@ -243,20 +246,22 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 ### Phase 3. Images and production compose (1 evening)
 
 - [ ] GitHub Actions: tests, then build both images on push to `main` and on tags, push to GHCR with `latest` and the commit SHA.
-- [ ] `scripts/deploy.sh`: pull images, `docker compose up -d`, wait for `/health`.
+- [ ] `scripts/deploy.sh <tag>`: set `IMAGE_TAG=<tag>` (a commit SHA) in `.env`, pull, `docker compose up -d`, wait for `/health`. Production runs a SHA, never `latest`; rolling back is deploying the previous SHA.
+- [ ] `scripts/dump-collection.sh`: consistent `sqlite3 .backup` of the collection and a copy of media from the `anki-sync` volume to a target directory given as an argument (never deletes and recreates the target). It comes here, not in phase 7, so a deployment can dump every night before phase 4 puts real data on the server.
 - [ ] Production compose: no published ports, `mem_limit`, `anki-sync` on `anki-internal` only plus the proxy network, `anki-mcp` on `anki-internal`, the proxy network and an outbound network. Reverse-proxy labels and network names come from `docker-compose.override.yml`, which is git-ignored; `docker-compose.override.example.yml` shows a Traefik example with placeholders.
 - [ ] Deployment to a real server follows the private deployment plan.
 
-**Done when:** CI is green, images are public on GHCR, the stack starts from the images with only `.env` and an override file.
+**Done when:** CI is green, images are public on GHCR, the stack starts from the images with only `.env` and an override file, and a dump from `scripts/dump-collection.sh` opens in Anki.
 
 ### Phase 4. Move the real collection (30–45 minutes, weekend morning)
 
+- [ ] Before the move: the deployment runs `scripts/dump-collection.sh` every night, so real data is never on the server without a dump.
 - [ ] Desktop: File → Create Backup; also copy the profile folder.
 - [ ] Last sync with AnkiWeb on every device.
 - [ ] Desktop main profile: set the sync URL to `https://${SYNC_HOST_NAME}/`, log in with the sync user, choose **Upload** on the full-sync prompt.
 - [ ] AnkiDroid: same URL and user in the custom sync server setting, choose **Download**.
 - [ ] Verify note count, suspended cards, media, and that a review done on the phone shows on the desktop after sync.
-- [ ] Keep the AnkiWeb account for 2 weeks as a fallback.
+- [ ] Keep the AnkiWeb account as a fallback, unsynced, until phase 8 (`v1.0.0`). Never sync a device with it while the own server is in use.
 
 **Done when:** both devices sync daily with the new server for a few days without full-sync prompts.
 
@@ -273,7 +278,9 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 - [ ] `add_cards` with structured input (see "`add_cards` input"), `find_similar` and key-phrase duplicate check (skip and report duplicates), HTML formatting per the collection model, read back by the same "Reading cards" module.
 - [ ] `update_note`, `suspend`/`unsuspend`, `add_tags`/`remove_tags`.
 - [ ] `record_audio`: ElevenLabs with the file naming above; store mp3 through the collection's media API; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, model and speed in `.env`. `add_cards` records audio for new cards by default.
-- [ ] Tests for formatting of every card variant of both note types (a card written by `add_cards` reads back to the same `en`, `pl` and `wrong`), duplicate skipping and the absence of delete operations.
+- [ ] Fields deferred from phase 2: `week_stats` `minutes_per_day`, `mature` (at the start and end of the range, from the review log), `by_deck`, `by_note_type`; `today_status` `forecast` and `studied` (`studied.new` only for first answers).
+- [ ] Tests for formatting of every card variant of both note types (a card written by `add_cards` reads back to the same `en`, `pl` and `wrong`), duplicate skipping, the `record_audio` limit and `dry_run`, the deferred fields, and the absence of delete operations.
+- [ ] Deploy these tools only once the deployment's backups and monitoring work: they are the first that change the real collection.
 
 **Done when:** after a voice conversation on the phone, "dodaj karty do Anki" adds cards, skips a known duplicate, and the new cards play ElevenLabs audio after the next sync.
 
@@ -281,7 +288,7 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 
 Backups, monitoring and scheduled Claude tasks are deployment-specific and live in the private deployment plan. This repo only provides what they need:
 
-- [ ] `scripts/dump-collection.sh`: consistent `sqlite3 .backup` of the collection and a copy of media from the `anki-sync` volume to a target directory given as an argument (never deletes and recreates the target).
+- [ ] Restore of a dump made by `scripts/dump-collection.sh` (phase 3) into a throwaway sync server.
 - [ ] `/health` returns 200 only when the sync server answers; documented expected statuses for uptime checks (`/health` 200, `/mcp` without token 401).
 - [ ] `docs/operations.md`: backup, restore and upgrade procedure in general terms.
 
@@ -345,7 +352,8 @@ anki-bridge/
 | Client and server `anki` versions drift | One `ANKI_VERSION`; update the server image in the same week as the desktop |
 | Endpoint exposed without auth | OAuth allowlist; uptime check expects 401 without a token |
 | Personal data leaks into the public repo | `.gitignore`, synthetic fixtures, secret scanning, deployment details only in the private plan |
-| Something goes wrong in the first 2 weeks | Point the devices back to AnkiWeb, restore the desktop backup, full upload to AnkiWeb |
+| A wrong `record_audio` call records the whole collection with a paid API | `MAX_AUDIO_PER_CALL`, `dry_run` |
+| Something goes wrong before `v1.0.0` (phase 8) | Point the devices back to AnkiWeb, restore the desktop backup, full upload to AnkiWeb |
 
 ## Open questions
 

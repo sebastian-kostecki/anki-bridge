@@ -7,7 +7,7 @@ Self-hosted Anki sync server (`sync/`) plus an MCP server (`mcp/`) that lets Cla
 ## Hard rules
 
 - **This repo is public.** No personal data, ever: no collection files or real cards, no hostnames, IPs, subnets, schedules or other details of a real deployment, no secrets. Test fixtures are synthetic collections built in code. Describe deployment generically ("the server", "the reverse proxy").
-- No delete tools; suspend only. The server never performs a full sync: on "full sync required" fail with `full_sync_required` and do nothing else.
+- No delete tools; suspend only. The server never uploads a full sync. It downloads one only into its working copy when that copy holds nothing unsynced; otherwise it fails with `full_sync_required` and does nothing else.
 - MCP tools never touch note types, templates or deck options.
 - The `anki` version is pinned once, in `docker-compose.yml` (`x-anki-version`), for both images and the tests. Never pin it anywhere else.
 - Transport-agnostic core: logic lives in plain modules (`phrases`, `stats`, `similar`, `cards`, `collection`, ...); `server.py` is a thin MCP adapter. Results identify notes by Anki note id.
