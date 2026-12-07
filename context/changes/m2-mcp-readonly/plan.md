@@ -375,15 +375,15 @@ Nothing is deployed yet, so the changed `search_notes` shape and `why` values br
 
 #### Automated
 
-- [x] 2.1 Phrase tests pass
-- [x] 2.2 Full suite passes
+- [x] 2.1 Phrase tests pass — 6ddee0e
+- [x] 2.2 Full suite passes — 6ddee0e
 
 ### Phase 3: Statistics
 
 #### Automated
 
-- [ ] 3.1 Statistics and server tests pass
-- [ ] 3.2 Full suite passes
+- [x] 3.1 Statistics and server tests pass
+- [x] 3.2 Full suite passes
 
 ### Phase 4: Re-download of the working copy
 

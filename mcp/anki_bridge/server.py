@@ -100,11 +100,31 @@ def create_server(
     ) -> dict:
         """Review statistics for the days from..to, both included.
 
-        prev_week is the period of the same length just before. retention is
-        the share (0-1) of answers other than Again on review cards. hard lists
-        up to 10 notes, failed_this_week up to 20 with the most failures.
+        prev_week is the period of the same length just before. minutes is the
+        time spent answering; ratings counts the answers per button. retention
+        is the share (0-1) of answers other than Again on review cards, also
+        split into young and mature cards; null without such answers.
+
+        hard lists up to 10 notes with the most lapses over all time, whatever
+        the range; failed_this_week up to 20 notes answered Again in the range,
+        most failures first. Their items have wrong when the card shows a
+        mistake.
         """
         return read(lambda col: stats.week_stats(col, settings, from_, to))
+
+    @mcp.tool(annotations=_READ_ONLY)
+    def today_status() -> dict:
+        """What the collection holds for today.
+
+        queue is what Anki would still show today, deck limits applied. done
+        means no learning or review cards are left; new cards do not count.
+        overdue counts review cards due before today, new_waiting all new cards.
+
+        last_review is the newest answer (UTC) that has been synced, or null.
+        When it is old, a device has probably not synced and the other numbers
+        may be incomplete.
+        """
+        return read(lambda col: stats.today_status(col, settings))
 
     @mcp.tool(annotations=_READ_ONLY)
     def find_similar(

@@ -1,6 +1,8 @@
 """Print daily_phrases for a COPY of a collection file. No sync, no network.
 
-    python -m anki_bridge.preview /path/to/copy/collection.anki2 [--week]
+    python -m anki_bridge.preview /path/to/copy/collection.anki2 [--week] [--today]
+
+--today counts from the real current day, whatever --date says.
 
 Never point this at the collection Anki uses: opening a collection can modify it.
 """
@@ -28,6 +30,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--date", type=dt.date.fromisoformat, default=dt.date.today())
     parser.add_argument("--n", type=int, default=8)
     parser.add_argument("--week", action="store_true", help="also print week_stats")
+    parser.add_argument("--today", action="store_true", help="also print today_status")
     args = parser.parse_args(argv)
     # Anki would silently create an empty collection for a wrong path.
     if not args.collection.is_file():
@@ -53,6 +56,8 @@ def main(argv: list[str] | None = None) -> None:
                 col, settings, args.date - dt.timedelta(days=6), args.date
             )
             print(json.dumps(week, ensure_ascii=False, indent=2))
+        if args.today:
+            print(json.dumps(stats.today_status(col, settings), indent=2))
     except BridgeError as error:
         sys.exit(f"{error.code}: {error}")
     finally:

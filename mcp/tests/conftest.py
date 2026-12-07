@@ -106,14 +106,18 @@ class Deck:
         when: dt.datetime | None = None,
         ease: int = 3,
         kind: int = 1,
+        seconds: float = 1,
+        last_ivl: int = 1,
     ) -> None:
         stamp = when.timestamp() if when else time.time() - days_ago * 86400
         self.col.db.execute(
             "insert into revlog (id,cid,usn,ease,ivl,lastIvl,factor,time,type) "
-            "values (?,?,-1,?,1,1,2500,1000,?)",
+            "values (?,?,-1,?,1,?,2500,?,?)",
             int(stamp * 1000) + next(self._revlog_ids),
             self.col.get_note(note_id).cards()[0].id,
             ease,
+            last_ivl,
+            int(seconds * 1000),
             kind,
         )
 

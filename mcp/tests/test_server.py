@@ -30,6 +30,7 @@ TOOLS = {
     "get_notes",
     "daily_phrases",
     "week_stats",
+    "today_status",
     "find_similar",
     "sync_now",
 }
@@ -148,6 +149,8 @@ def test_exactly_the_read_tools_are_exposed(tmp_path):
 
     assert set(tools) == TOOLS
     assert set(tools["week_stats"].input_schema["properties"]) == {"from", "to"}
+    assert not tools["today_status"].input_schema.get("properties")
+    assert tools["today_status"].annotations.read_only_hint is True
 
 
 def test_tools_sync_first(tmp_path, sync_server):
@@ -163,6 +166,7 @@ def test_tools_sync_first(tmp_path, sync_server):
         ("get_notes", {"ids": [1]}, "not_found"),
         ("search_notes", {"query": "", "limit": 500}, "validation_error"),
         ("week_stats", {"from": "2026-01-01", "to": "2026-01-07"}, "not_found"),
+        ("today_status", {}, "not_found"),
     ],
 )
 def test_errors_start_with_their_code(tmp_path, sync_server, tool, arguments, code):
