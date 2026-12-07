@@ -193,11 +193,12 @@ def read_note(note: Note, settings: Settings) -> dict:
 
 
 def normalize_phrase(text: str) -> str:
-    """Comparison form: case, punctuation and a leading "to" do not matter."""
+    """Comparison form: case, punctuation and a leading "to", "be" or "to be"
+    do not matter."""
     text = unicodedata.normalize("NFKC", text).casefold()
     text = re.sub(r"['’]", "", text)
     text = " ".join(re.sub(r"[\W_]+", " ", text).split())
-    return text.removeprefix("to ")
+    return text.removeprefix("to ").removeprefix("be ")
 
 
 def front_and_back(note: Note, settings: Settings) -> tuple[str, str]:

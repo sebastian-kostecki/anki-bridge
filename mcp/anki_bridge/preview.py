@@ -49,6 +49,9 @@ def main(argv: list[str] | None = None) -> None:
         )
         for name, count in phrases.skipped_by_note_type(col, settings).items():
             print(f"skipped by note type: {count} x {name}")
+        out = phrases.left_out(col, settings)
+        print(f"left out as sentences: {out['sentence']}")
+        print(f"left out as failed, newest answer Again: {out['failed_again']}")
         for item in phrases.daily_phrases(col, settings, args.date, args.n):
             print(f"  {item['en']}  |  {item['pl']}  |  {item['why']}")
         if args.week:

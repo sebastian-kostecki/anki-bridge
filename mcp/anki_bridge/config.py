@@ -30,10 +30,20 @@ _MODEL_KEYS = (
     "mature_ivl",
     "active_tag",
     "passive_n",
+    "fresh_n",
+    "failed_n",
+    "fresh_min_ivl",
 )
 
 # Integer settings and the smallest value each accepts.
-_MINIMUMS = {"hard_lapses": 1, "mature_ivl": 1, "passive_n": 0}
+_MINIMUMS = {
+    "hard_lapses": 1,
+    "mature_ivl": 1,
+    "passive_n": 0,
+    "fresh_n": 0,
+    "failed_n": 0,
+    "fresh_min_ivl": 0,
+}
 
 DEFAULT_PHRASE_TAGS = (
     "slowa",
@@ -74,7 +84,10 @@ class Settings:
     hard_lapses: int = 3
     mature_ivl: int = 21
     active_tag: str = "aktywne"
-    passive_n: int = 2
+    passive_n: int = 4
+    fresh_n: int = 2
+    failed_n: int = 2
+    fresh_min_ivl: int = 7
 
     # Server
     sync_url: str = "http://anki-sync:8080/"
@@ -147,7 +160,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if "sync_url" in values:
         values["sync_url"] = values["sync_url"].rstrip("/") + "/"
 
-    return Settings(**values)
+    settings = Settings(**values)
+    if settings.fresh_min_ivl >= settings.mature_ivl:
+        raise ValueError("FRESH_MIN_IVL must be below MATURE_IVL")
+    return settings
 
 
 def missing_server_settings(settings: Settings) -> list[str]:

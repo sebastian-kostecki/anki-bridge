@@ -11,6 +11,7 @@ from anki_bridge.phrases import (
     Phrase,
     daily_phrases,
     is_expression,
+    left_out,
     select,
     skipped_by_note_type,
 )
@@ -40,7 +41,7 @@ def test_failed_first_then_fresh_then_passive(col, deck, settings):
     for index in range(3):
         deck.add(f"fresh phrase {index}", ivl=20)
     failed = deck.add("failed but mature", ivl=200)
-    deck.review(failed, days_ago=2, ease=1)
+    fail_then_pass(deck, failed)
     passed = deck.add("passed and mature", ivl=21)
     deck.review(passed, days_ago=2, ease=3)
     old = deck.add("failed long ago", ivl=200)
@@ -54,33 +55,26 @@ def test_failed_first_then_fresh_then_passive(col, deck, settings):
         "pl": "znaczenie",
         "why": WHY_FAILED,
     }
-    assert [item["why"] for item in result[1:]] == [WHY_FRESH] * 3 + [WHY_PASSIVE] * 2
+    assert whys(result[1:]) == [WHY_FRESH] * 3 + [WHY_PASSIVE] * 2
     assert sorted(ens(result[4:])) == ["failed long ago", "passed and mature"]
 
 
 def test_five_of_eight_are_multiword(col, deck, settings):
     for index in range(8):
-        failed = deck.add(f"single{index}")
-        deck.review(failed, ease=1)
-    for index in range(6):
-        deck.add(f"two words {index}")
+        deck.add(f"single{index}", ivl=100)
+    for index in range(8):
+        deck.add(f"two words {index}", ivl=100)
 
     result = daily_phrases(col, settings, TODAY)
 
     assert len(result) == 8
-    assert sum(is_expression(en) for en in ens(result)) == 5
-    # Priority is kept: the remaining failed single words still come first.
-    assert [item["why"] for item in result] == [WHY_FAILED] * 3 + [WHY_FRESH] * 5
+    assert sum(is_expression(en) for en in ens(result)) >= 5
 
 
 def test_single_words_fill_up_when_multiword_ones_run_out():
-    pool = [Phrase(i, f"word{i}", "pl", "x") for i in range(10)]
-    pool.append(Phrase(99, "two words", "pl", "x"))
+    pool = pool_of(*[("word", WHY_PASSIVE)] * 10, ("two words", WHY_PASSIVE))
 
-    chosen = select(pool, 8, passive_n=2)
-
-    assert len(chosen) == 8
-    assert [p.note_id for p in chosen] == [0, 1, 2, 3, 4, 5, 6, 99]
+    assert chosen_ids(pool, 8) == [0, 1, 2, 3, 4, 5, 6, 10]
 
 
 @pytest.mark.parametrize(
@@ -104,26 +98,21 @@ def test_is_expression(phrase, expected):
     assert is_expression(phrase) is expected
 
 
-def test_sentences_do_not_count_towards_the_five(col, deck, settings):
-    for index in range(10):
-        failed = deck.add(f"This is sentence number {index}.")
-        deck.review(failed, ease=1)
-    for index in range(6):
-        deck.add(f"fixed phrase {index}")
-
-    result = daily_phrases(col, settings, TODAY)
-
-    assert [is_expression(en) for en in ens(result)] == [False] * 3 + [True] * 5
-    assert [item["why"] for item in result] == [WHY_FAILED] * 3 + [WHY_FRESH] * 5
-
-
-def test_commas_are_dropped_from_sentences(col, deck, settings):
+def test_sentence_cards_are_left_out_unless_they_have_a_key_phrase(
+    col, deck, settings
+):
     deck.add("After lunch, we left.")
+    deck.add("How can I put it?", ivl=100)
+    deck.add(
+        "unused",
+        back="<b>I finally gave up.</b><br><small><b>give up</b> = rzucić</small>",
+    )
+    deck.add("The thing is...")
 
-    (item,) = daily_phrases(col, settings, TODAY)
-
-    assert item["en"] == "After lunch we left."
-    assert daily_phrases(col, settings, TODAY, exclude=[item["en"]]) == []
+    assert sorted(ens(daily_phrases(col, settings, TODAY))) == [
+        "The thing is...",
+        "give up",
+    ]
 
 
 def test_en_has_no_commas_or_example_and_pl_has_no_hint(col, deck, settings):
@@ -203,7 +192,7 @@ def test_en_and_pl_come_from_the_key_phrase(col, deck, settings):
             "<small><b>give up</b> = poddać się</small>"
         ),
     )
-    deck.review(failed, ease=1)
+    fail_then_pass(deck, failed)
 
     (item,) = daily_phrases(col, settings, TODAY)
 
@@ -213,7 +202,6 @@ def test_en_and_pl_come_from_the_key_phrase(col, deck, settings):
 @pytest.mark.parametrize(
     ("phrase", "expected"),
     [
-        ("I tried; it failed.", "I tried it failed."),
         ("make sure; ensure", "make sure / ensure"),
         ("make sure, ensure;", "make sure / ensure"),
     ],
@@ -228,9 +216,19 @@ def whys(result):
     return [item["why"] for item in result]
 
 
+def fail_then_pass(deck, note_id):
+    deck.review(note_id, days_ago=2, ease=1)
+    deck.review(note_id, days_ago=1, ease=3)
+
+
 def add_failed(deck, count):
     for index in range(count):
-        deck.review(deck.add(f"failed phrase {index}"), ease=1)
+        fail_then_pass(deck, deck.add(f"failed phrase {index}"))
+
+
+def add_fresh(deck, count):
+    for index in range(count):
+        deck.add(f"young phrase {index}")
 
 
 def add_passive(deck, count):
@@ -251,72 +249,141 @@ def test_the_active_tag_takes_a_mature_note_off_the_list(col, deck, settings):
     ]
 
 
-def test_passive_places_are_kept_when_failed_cards_could_fill_the_list(
-    col, deck, settings
-):
-    add_failed(deck, 10)
-    add_passive(deck, 5)
+def test_a_failed_note_counts_only_once_answered_again_right(col, deck, settings):
+    # Mature and young intervals: neither may slip into another group.
+    for ivl in (3, 10, 100):
+        still_failing = deck.add(f"still failing {ivl}", ivl=ivl)
+        deck.review(still_failing, days_ago=3, ease=3)
+        deck.review(still_failing, days_ago=2, ease=1)
+    recovered = deck.add("recovered since", ivl=1)
+    fail_then_pass(deck, recovered)
+    # A manual reschedule is not an answer.
+    rescheduled = deck.add("only rescheduled", ivl=10)
+    deck.review(rescheduled, days_ago=2, ease=1)
+    deck.review(rescheduled, days_ago=1, ease=0, kind=4)
 
     result = daily_phrases(col, settings, TODAY)
 
-    assert whys(result) == [WHY_FAILED] * 6 + [WHY_PASSIVE] * 2
+    assert [(item["en"], item["why"]) for item in result] == [
+        ("recovered since", WHY_FAILED)
+    ]
 
 
-def test_more_passive_phrases_fill_the_empty_places(col, deck, settings):
-    add_failed(deck, 1)
-    add_passive(deck, 6)
+def test_fresh_starts_at_fresh_min_ivl(col, deck, settings):
+    deck.add("old enough", ivl=7)
+    deck.add("too young", ivl=6)
 
-    result = daily_phrases(col, settings, TODAY, n=5)
-
-    assert whys(result) == [WHY_FAILED] + [WHY_PASSIVE] * 4
-
-
-def test_passive_comes_first_when_n_is_below_passive_n(col, deck, settings):
-    add_failed(deck, 3)
-    add_passive(deck, 3)
-
-    assert whys(daily_phrases(col, settings, TODAY, n=1)) == [WHY_PASSIVE]
+    assert ens(daily_phrases(col, settings, TODAY)) == ["old enough"]
+    lower = replace(settings, fresh_min_ivl=6)
+    assert len(daily_phrases(col, lower, TODAY)) == 2
 
 
-def test_passive_n_zero_turns_the_group_off(col, deck, settings):
-    add_failed(deck, 1)
-    add_passive(deck, 5)
+@pytest.mark.parametrize(
+    ("n", "failed", "fresh", "passive"),
+    [(8, 2, 2, 4), (5, 0, 1, 4), (7, 1, 2, 4), (1, 0, 0, 1), (12, 2, 2, 8)],
+)
+def test_places_per_group(col, deck, settings, n, failed, fresh, passive):
+    add_failed(deck, 10)
+    add_fresh(deck, 10)
+    add_passive(deck, 10)
 
-    result = daily_phrases(col, replace(settings, passive_n=0), TODAY)
+    result = daily_phrases(col, settings, TODAY, n=n)
 
-    assert whys(result) == [WHY_FAILED]
+    expected = [WHY_FAILED] * failed + [WHY_FRESH] * fresh + [WHY_PASSIVE] * passive
+    assert whys(result) == expected
+
+
+@pytest.mark.parametrize(
+    ("passive", "fresh", "expected"),
+    [
+        # Spare places go to passive first, ...
+        (10, 10, (2, 2, 4)),
+        # ... then to fresh, ...
+        (1, 10, (2, 5, 1)),
+        # ... and never to failed; the list is then shorter than n.
+        (1, 1, (2, 1, 1)),
+    ],
+)
+def test_spare_places(col, deck, settings, passive, fresh, expected):
+    add_failed(deck, 10)
+    add_fresh(deck, fresh)
+    add_passive(deck, passive)
+
+    result = whys(daily_phrases(col, settings, TODAY))
+
+    assert tuple(result.count(w) for w in (WHY_FAILED, WHY_FRESH, WHY_PASSIVE)) == (
+        expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("passive_n", [WHY_FAILED] * 2 + [WHY_FRESH] * 6),
+        ("fresh_n", [WHY_FAILED] * 2 + [WHY_PASSIVE] * 6),
+        ("failed_n", [WHY_FRESH] * 2 + [WHY_PASSIVE] * 6),
+    ],
+)
+def test_a_count_of_zero_turns_the_group_off(col, deck, settings, key, expected):
+    add_failed(deck, 10)
+    add_fresh(deck, 10)
+    add_passive(deck, 10)
+
+    result = daily_phrases(col, replace(settings, **{key: 0}), TODAY)
+
+    assert whys(result) == expected
+
+
+def test_be_on_track_duplicates_on_track(col, deck, settings):
+    deck.add("in charge")
+    deck.add("to be in charge", ivl=100)
+
+    assert len(daily_phrases(col, settings, TODAY)) == 1
+    assert daily_phrases(col, settings, TODAY, exclude=["be in charge"]) == []
 
 
 def pool_of(*items):
     return [Phrase(i, en, "pl", why) for i, (en, why) in enumerate(items)]
 
 
-def chosen_ids(pool, n, passive_n=2):
-    return [p.note_id for p in select(pool, n, passive_n=passive_n)]
-
-
-def test_expressions_never_push_passive_phrases_below_passive_n():
-    pool = pool_of(
-        *[("word", WHY_FAILED)] * 6,
-        *[("two words", WHY_FRESH)] * 6,
-        *[("word", WHY_PASSIVE)] * 2,
+def chosen_ids(pool, n, passive_n=4, fresh_n=2, failed_n=2):
+    chosen = select(
+        pool, n, passive_n=passive_n, fresh_n=fresh_n, failed_n=failed_n
     )
-
-    # Five failed words make room; both passive words stay.
-    assert chosen_ids(pool, 8) == [0, 6, 7, 8, 9, 10, 12, 13]
+    return [p.note_id for p in chosen]
 
 
-def test_a_passive_word_gives_way_to_a_passive_expression_only():
+def test_an_expression_takes_the_place_of_a_word_of_its_own_group():
     pool = pool_of(
+        ("word", WHY_FAILED),
+        ("word", WHY_FAILED),
         ("two words", WHY_FAILED),
-        ("more words", WHY_FAILED),
-        ("word", WHY_PASSIVE),
-        ("word", WHY_PASSIVE),
-        ("two words", WHY_PASSIVE),
+        ("word", WHY_FRESH),
+        ("word", WHY_FRESH),
+        ("two words", WHY_FRESH),
+        ("two words", WHY_FRESH),
+        *[("word", WHY_PASSIVE)] * 4,
+        *[("two words", WHY_PASSIVE)] * 4,
     )
 
-    # The second failed expression finds nothing to replace and is skipped.
-    assert chosen_ids(pool, 3) == [0, 2, 4]
+    chosen = select(pool, 8, passive_n=4, fresh_n=2, failed_n=2)
+
+    assert [p.why for p in chosen] == (
+        [WHY_FAILED] * 2 + [WHY_FRESH] * 2 + [WHY_PASSIVE] * 4
+    )
+    # Five swaps are enough: the lower-priority groups give way first.
+    assert [p.note_id for p in chosen] == [0, 2, 5, 6, 7, 8, 11, 12]
+
+
+def test_a_group_without_expressions_keeps_its_words():
+    pool = pool_of(
+        *[("word", WHY_FAILED)] * 2,
+        *[("two words", WHY_FRESH)] * 6,
+        *[("word", WHY_PASSIVE)] * 4,
+    )
+
+    # Only 2 of 8 are expressions: no place moves to another group.
+    assert chosen_ids(pool, 8) == [0, 1, 2, 3, 8, 9, 10, 11]
 
 
 def test_notes_left_out_by_the_note_type_filter_are_counted(col, deck, settings):
@@ -328,3 +395,16 @@ def test_notes_left_out_by_the_note_type_filter_are_counted(col, deck, settings)
     deck.add_cloze("{{c1::Not}} tagged.", tags=("gramatyka",))
 
     assert skipped_by_note_type(col, settings) == {"Basic": 1, "Luka + Audio": 2}
+
+
+def test_notes_left_out_as_sentences_or_still_failing_are_counted(
+    col, deck, settings
+):
+    deck.add("look into")
+    deck.add("I gave up.")
+    deck.add("We carried on.", ivl=100)
+    deck.add("Too young to count.", ivl=2)
+    deck.review(deck.add("still failing"), ease=1)
+    fail_then_pass(deck, deck.add("recovered since"))
+
+    assert left_out(col, settings) == {"sentence": 2, "failed_again": 1}

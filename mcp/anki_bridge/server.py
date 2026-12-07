@@ -84,11 +84,14 @@ def create_server(
     ) -> list[dict]:
         """Phrases to practise today: {id, en, pl, why}.
 
-        why is "failed" (missed in the last 7 days), "fresh" (still young) or
-        "passive" (well known on the card, not yet used actively).
+        why is "failed" (missed in the last 7 days and answered right since),
+        "fresh" (interval of at least a few days but not yet mature, not missed
+        in the last 7 days) or "passive" (well known on the card, not yet used
+        actively). Fewer than n phrases come back when the groups run out.
 
         Pass today's date. Put phrases already used on recent days in exclude,
-        as their "en" values. "en" may be an expression or a whole sentence.
+        as their "en" values. "en" is a word or an expression, not a whole
+        sentence.
         """
         return read(
             lambda col: phrases.daily_phrases(col, settings, date, n, exclude or [])

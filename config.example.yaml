@@ -40,5 +40,13 @@ hard_lapses: 3
 mature_ivl: 21
 # Tag of a phrase already used actively.
 active_tag: aktywne
-# Places in daily_phrases kept for mature phrases without that tag; 0 for none.
-passive_n: 2
+# Places in daily_phrases per group; 0 turns a group off. Spare places go to
+# passive, then fresh, never to failed.
+# Mature phrases without that tag.
+passive_n: 4
+# Phrases with an interval from fresh_min_ivl to under mature_ivl days.
+fresh_n: 2
+# Phrases failed in the last 7 days and answered right since.
+failed_n: 2
+# Smallest interval, in days, of a fresh phrase; must be below mature_ivl.
+fresh_min_ivl: 7

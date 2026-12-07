@@ -63,7 +63,8 @@ def test_phase_2_model_keys_have_defaults(monkeypatch, tmp_path):
     assert settings.cloze_field_text == "Tekst"
     assert settings.cloze_field_hint == "Podpowiedz"
     assert settings.active_tag == "aktywne"
-    assert (settings.hard_lapses, settings.mature_ivl, settings.passive_n) == (3, 21, 2)
+    assert (settings.hard_lapses, settings.mature_ivl, settings.passive_n) == (3, 21, 4)
+    assert (settings.fresh_n, settings.failed_n, settings.fresh_min_ivl) == (2, 2, 7)
 
 
 def test_phase_2_model_keys_come_from_yaml_and_environment(tmp_path):
@@ -89,10 +90,39 @@ def test_phase_2_model_keys_come_from_yaml_and_environment(tmp_path):
 
 @pytest.mark.parametrize(
     ("variable", "value"),
-    [("HARD_LAPSES", "0"), ("MATURE_IVL", "0"), ("PASSIVE_N", "-1")],
+    [
+        ("HARD_LAPSES", "0"),
+        ("MATURE_IVL", "0"),
+        ("PASSIVE_N", "-1"),
+        ("FRESH_N", "-1"),
+        ("FAILED_N", "-1"),
+        ("FRESH_MIN_IVL", "-1"),
+    ],
 )
 def test_numbers_out_of_range_stop_the_start(monkeypatch, tmp_path, variable, value):
     monkeypatch.chdir(tmp_path)
 
     with pytest.raises(ValueError, match=variable):
         load_settings({variable: value})
+
+
+def test_places_per_group_come_from_yaml_and_environment(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("fresh_n: 3\nfailed_n: 1\n")
+
+    settings = load_settings(
+        {"CONFIG_FILE": str(path), "FAILED_N": "0", "FRESH_MIN_IVL": "0"}
+    )
+
+    assert (settings.fresh_n, settings.failed_n, settings.fresh_min_ivl) == (3, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "env",
+    [{"FRESH_MIN_IVL": "21"}, {"MATURE_IVL": "7"}],
+)
+def test_fresh_min_ivl_must_be_below_mature_ivl(monkeypatch, tmp_path, env):
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(ValueError, match="FRESH_MIN_IVL"):
+        load_settings(env)

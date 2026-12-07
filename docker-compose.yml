@@ -76,6 +76,9 @@ services:
       MATURE_IVL: ${MATURE_IVL:-}
       ACTIVE_TAG: ${ACTIVE_TAG:-}
       PASSIVE_N: ${PASSIVE_N:-}
+      FRESH_N: ${FRESH_N:-}
+      FAILED_N: ${FAILED_N:-}
+      FRESH_MIN_IVL: ${FRESH_MIN_IVL:-}
     volumes:
       - mcp-data:/data/collection
       - mcp-auth:/data/auth

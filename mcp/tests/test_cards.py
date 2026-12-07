@@ -5,6 +5,7 @@ from anki_bridge.cards import (
     get_notes,
     html_to_text,
     native_meaning,
+    normalize_phrase,
     read_note,
     search_notes,
 )
@@ -51,6 +52,21 @@ def test_back_without_bold_uses_the_first_line_that_is_not_a_note():
 )
 def test_native_meaning(front, expected):
     assert native_meaning(front) == expected
+
+
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        ("To give up.", "give up"),
+        ("be in charge", "in charge"),
+        ("to be in charge", "in charge"),
+        ("be", "be"),
+        ("to be", "be"),
+        ("beat the odds", "beat the odds"),
+    ],
+)
+def test_normalize_phrase(phrase, expected):
+    assert normalize_phrase(phrase) == expected
 
 
 def test_search_notes_strips_html_and_orders_newest_first(col, deck, settings):

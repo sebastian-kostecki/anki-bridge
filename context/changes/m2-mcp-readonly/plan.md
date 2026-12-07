@@ -18,6 +18,7 @@ The skeleton exists: server, `/health`, GitHub OAuth allowlist, sync wrapper and
 
 - The seven phase 2 tools return the shapes in the design plan, without the fields that come in phase 6.
 - Cloze notes are read from their own fields everywhere and are never `daily_phrases` candidates.
+- `daily_phrases` gives each group its own places (by default 4 passive, 2 fresh, at most 2 failed), so phrases known from cards reach the list instead of phrases still being relearned.
 - After a schema change on the desktop the next call downloads the collection and goes on, unless the working copy holds unsynced changes or the server's collection is empty.
 - Verified by `scripts/test.sh`, a request without a token getting 401, MCP Inspector and Claude Code against the local stack, and `preview.py` on a local copy of a real collection.
 
@@ -29,6 +30,8 @@ The skeleton exists: server, `/health`, GitHub OAuth allowlist, sync wrapper and
 - With the server's collection emptied, the library asks a clean copy for `FULL_UPLOAD`.
 - On a new day `col.sched.deck_due_tree` unburies cards. The change stays in the local copy: `col.mod` does not move and the sync server keeps the old state.
 - A missing parent deck is an error, not an empty result (`phrases.py:72`); the note type follows the same rule.
+- Found during the phase 5 checks, on a local copy of a real collection: failed items crowded the others out of the list, no fresh item got in, a whole sentence was among them, and one phrase appeared twice, with and without a leading "be". This led to phase 5 below; the old phase 5 is now phase 6.
+- `normalize_phrase` (`cards.py:195`) serves `exclude`, duplicate dropping and, from phase 6 of the design plan, the `add_cards` duplicate check, so the leading "be" applies to all three.
 
 ## What We're NOT Doing
 
@@ -39,6 +42,8 @@ The skeleton exists: server, `/health`, GitHub OAuth allowlist, sync wrapper and
 - Changing what `search_notes` shows as `front` / `back` for cloze notes (the first two fields).
 - Tracking unsynced media files in the full-sync guard (nothing writes media before phase 6).
 - Images, CI and production compose (phase 3).
+- Leaving out yesterday's proposals in `daily_phrases`: the seeded order already changes every day, and which days to exclude is the caller's call.
+- Counting how often a phrase was used actively; `ACTIVE_TAG` stays a yes/no. Counting belongs to the caller.
 
 ## Implementation Approach
 
@@ -268,7 +273,76 @@ Let the working copy recover by itself when a full download loses nothing.
 
 ---
 
-## Phase 5: Documents and verification
+## Phase 5: Places per group in daily_phrases
+
+### Overview
+
+Give each `daily_phrases` group its own places and tighten who belongs to a group, so the list carries phrases that are known on the card and ready to be used in a conversation.
+
+### Changes Required:
+
+#### 1. Settings
+
+**File**: `mcp/anki_bridge/config.py`, `config.example.yaml`, `docker-compose.yml`
+
+**Intent**: The places per group and the lower bound of fresh are configuration, like `PASSIVE_N`.
+
+**Contract**: `passive_n` default 2 → 4. New integer keys `fresh_n=2`, `failed_n=2`, `fresh_min_ivl=7`, each in `_MODEL_KEYS`, `_MINIMUMS` (all three at least 0), `config.example.yaml` and the `anki-mcp` environment list. `fresh_min_ivl` not below `mature_ivl` stops the start with a `ValueError`. A count of 0 turns its group off.
+
+#### 2. Groups
+
+**File**: `mcp/anki_bridge/phrases.py`
+
+**Intent**: Only phrases that are coming back or already known are candidates.
+
+**Contract**: Candidates as today (`NOTE_TYPE`, phrase tag, parent deck, not new, not suspended), then:
+
+- failed: failed in the last 7 days (`rated:7:1`) and the note's newest answer (ease 1–4, any of its cards) is not Again. A note failed in the last 7 days whose newest answer is Again is in no group.
+- fresh: interval from `FRESH_MIN_IVL` to under `MATURE_IVL`, not failed in the last 7 days.
+- passive: as today (interval at least `MATURE_IVL`, no `ACTIVE_TAG`).
+- A note whose `en` is a sentence (`cards.is_sentence`) is in no group. Key phrases of sentence cards are not sentences, so those notes stay.
+
+#### 3. Selection
+
+**File**: `mcp/anki_bridge/phrases.py`
+
+**Intent**: Fixed places per group replace the passive-only floor, and the expression rule stops moving places between groups.
+
+**Contract**: `select(pool, n, *, passive_n, fresh_n, failed_n)` (or the settings object):
+
+1. Places are filled group by group in the order passive (`PASSIVE_N`), fresh (`FRESH_N`), failed (`FAILED_N`), each in seeded order, until `n` items are chosen. With `n=5` and the defaults: 4 passive, 1 fresh.
+2. Places left after that go to more passive, then more fresh. Failed never exceeds `FAILED_N`. Fewer than `n` items come back when the groups run out.
+3. While fewer than `ceil(5n/8)` chosen items are expressions, a chosen single word gives way to an unchosen expression of the same group; the count per group never changes. When a group has no expression left, its words stay.
+4. The result is ordered failed, fresh, passive, each in seeded order. `why` values are unchanged.
+
+`preview.py` also prints how many notes were left out as sentences and how many failed notes were left out because their newest answer was Again. The `daily_phrases` docstring in `server.py` describes `fresh` and `failed` by the new conditions.
+
+#### 4. Duplicates
+
+**File**: `mcp/anki_bridge/cards.py`
+
+**Intent**: "in charge" and "be in charge" are one phrase.
+
+**Contract**: `normalize_phrase` also drops a leading "be " after dropping a leading "to " ("to be in charge" → "in charge"). A lone "be" stays "be".
+
+#### 5. Tests
+
+**File**: `mcp/tests/test_phrases.py`, `test_config.py`, `test_cards.py`
+
+**Intent**: Cover the new places and conditions, and rewrite the tests that describe the passive-only floor.
+
+**Contract**: Tests cover: the default split 4/2/2 with every group overfull; spare places going to passive, then fresh, never to failed beyond `FAILED_N`; `n=5`; each count at 0; a failed note whose newest answer is Again left out, one answered Good afterwards kept; fresh at exactly `FRESH_MIN_IVL` in and one day below out; a sentence card left out and a sentence card with a key phrase kept; the expression swap staying inside its group and not reaching 5 of 8 when a group has only words; "be in charge" dropped as a duplicate of "in charge" and through `exclude`; the new config keys and the `fresh_min_ivl` check. The tests for the old floor (`test_passive_places_are_kept_…`, `test_more_passive_phrases_fill_…`, `test_passive_comes_first_…`, `test_expressions_never_push_…`, `test_a_passive_word_gives_way_…`, `test_failed_first_then_fresh_then_passive`) change to the new rules.
+
+### Success Criteria:
+
+#### Automated Verification:
+
+- Phrase, card and config tests pass: `scripts/test.sh tests/test_phrases.py tests/test_cards.py tests/test_config.py`
+- Full suite passes: `scripts/test.sh`
+
+---
+
+## Phase 6: Documents and verification
 
 ### Overview
 
@@ -288,6 +362,8 @@ Write the decisions into the design plan and run the "done when" checks of phase
 - `week_stats` rule 6: the value of a note is its worst not suspended card.
 - `today_status`: `last_review` counts answers on any card of the parent deck; `days` arrives with `forecast`.
 - "Reading cards": the cloze fallback for an empty audio text field; `find_similar` reads cloze notes.
+- Collection model: `PASSIVE_N=4`, `FRESH_N=2`, `FAILED_N=2`, `FRESH_MIN_IVL=7`.
+- `daily_phrases` rules 1–6 as built in phase 5: no sentences, the failed and fresh conditions, places per group and where spare places go, the expression swap inside a group, the leading "be" in rule 5. The phase 2 test list follows.
 - Phase 2 checkboxes and the status line, once the checks below pass.
 
 #### 2. Repo rules
@@ -298,13 +374,9 @@ Write the decisions into the design plan and run the "done when" checks of phase
 
 **Contract**: One added clause in the "No delete tools" bullet.
 
-#### 3. Parent documentation (outside this repo)
+#### 3. Documentation outside this repo
 
-**File**: the decision record about re-downloading the working copy in the parent documentation repo
-
-**Intent**: Add the same empty-server clause there, committed in that repo.
-
-**Contract**: One bullet under "Decision". Nothing from that repo is copied here.
+**Intent**: Documents elsewhere that restate these rules follow, and are committed there.
 
 ### Success Criteria:
 
@@ -327,7 +399,8 @@ Write the decisions into the design plan and run the "done when" checks of phase
 ### Unit Tests:
 
 - Reading: four back variants, cloze with and without audio text, a `<small>` note that is not a key phrase.
-- Selection: passive places when failed cards could fill the list, fill-up, the swap floor, `PASSIVE_N=0`, `n` smaller than `PASSIVE_N`.
+- Selection: places per group (4/2/2), spare places to passive then fresh, failed capped, each count at 0, `n` smaller than the places, the expression swap inside a group.
+- Groups: failed with a newest answer of Again left out; fresh at the `FRESH_MIN_IVL` boundary; sentences left out, key phrases of sentence cards kept.
 - Statistics: the young/mature boundary at exactly `MATURE_IVL`; `hard` at exactly `HARD_LAPSES`.
 
 ### Integration Tests:
@@ -389,19 +462,26 @@ Nothing is deployed yet, so the changed `search_notes` shape and `why` values br
 
 #### Automated
 
-- [x] 4.1 Sync tests pass
-- [x] 4.2 Full suite passes
+- [x] 4.1 Sync tests pass — 9e55fc9
+- [x] 4.2 Full suite passes — 9e55fc9
 
-### Phase 5: Documents and verification
+### Phase 5: Places per group in daily_phrases
 
 #### Automated
 
-- [ ] 5.1 Full suite passes
-- [ ] 5.2 Both images build
+- [x] 5.1 Phrase, card and config tests pass
+- [x] 5.2 Full suite passes
+
+### Phase 6: Documents and verification
+
+#### Automated
+
+- [ ] 6.1 Full suite passes
+- [ ] 6.2 Both images build
 
 #### Manual
 
-- [ ] 5.3 401 without a token and MCP Inspector calls all seven tools
-- [ ] 5.4 Claude Code gets daily_phrases and today_status
-- [ ] 5.5 A desktop note type change is picked up without touching the working copy
-- [ ] 5.6 preview.py on a copy of a real collection is sensible
+- [ ] 6.3 401 without a token and MCP Inspector calls all seven tools
+- [ ] 6.4 Claude Code gets daily_phrases and today_status
+- [ ] 6.5 A desktop note type change is picked up without touching the working copy
+- [ ] 6.6 preview.py on a copy of a real collection is sensible

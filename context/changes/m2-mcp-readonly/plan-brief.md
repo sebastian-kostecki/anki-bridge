@@ -26,12 +26,17 @@ All seven phase 2 tools match their contracts, cloze notes are read correctly ev
 | `hard` for multi-card notes | The worst card's lapses | Same unit as the `HARD_LAPSES` threshold | Plan |
 | `today_status.last_review` | Any card of the parent deck, suspended included | It tells when a device last synced | Plan |
 | Key phrase vs sentence | Separate functions | Duplicate detection must keep comparing sentences | Research |
+| `daily_phrases` places | 4 passive, 2 fresh, at most 2 failed (config keys) | On a real collection failed items crowded out fresh ones | Real-collection check |
+| Failed and fresh | Failed only when the newest answer is not Again; fresh from 7 days to under `MATURE_IVL` | The list is for phrases ready to use, not ones being relearned | Real-collection check |
+| Spare places | Passive, then fresh; failed never above its count | Keeps the list on known-but-unused phrases | Plan |
+| Whole sentences | Never candidates | A sentence cannot be woven into a conversation as a phrase | Real-collection check |
+| 5-of-8 expressions | Swap only inside a group | Keeps the places per group exact | Plan |
 
-Smaller choices: no `days` input on `today_status` until `forecast` exists; a cloze note with no audio text reads as its sentence without markers; a missing `NOTE_TYPE` is an error; suspended cards do not make a note `hard`.
+Smaller choices: no `days` input on `today_status` until `forecast` exists; a cloze note with no audio text reads as its sentence without markers; a missing `NOTE_TYPE` is an error; suspended cards do not make a note `hard`; duplicate matching ignores a leading "be"; yesterday's proposals are not excluded (the order changes daily).
 
 ## Scope
 
-**In scope:** new config keys, card reading, `daily_phrases` rules, `week_stats` additions, `today_status`, `search_notes` `total`, re-download rule, document updates, manual checks.
+**In scope:** new config keys, card reading, `daily_phrases` rules and places per group, `week_stats` additions, `today_status`, `search_notes` `total`, re-download rule, document updates, manual checks.
 
 **Out of scope:** phase 6 fields and write tools, audio, images and CI, tracking unsynced media.
 
@@ -47,14 +52,15 @@ Logic stays in the core modules (`cards`, `phrases`, `similar`, `stats`, `collec
 | 2. `daily_phrases` | Note type filter, passive group, `why`, separators | The swap rule has many edge cases |
 | 3. Statistics | `week_stats` fields, `today_status` | Day boundaries and buried cards |
 | 4. Re-download | Safe full-download guard | Wrong branch would overwrite unsynced work |
-| 5. Documents and verification | Updated design plan, "done when" checks | Needs your OAuth app, test profile and collection copy |
+| 5. Places per group in `daily_phrases` | 4/2/2 places, failed and fresh conditions, no sentences, "be" duplicates | Rewritten selection tests must still cover the old edge cases |
+| 6. Documents and verification | Updated design plan, "done when" checks | Needs your OAuth app, test profile and collection copy |
 
-**Prerequisites:** `uv` and Docker; for phase 5 a filled `.env`, the desktop test profile and a copy of the collection.
-**Estimated effort:** about 3 sessions across 5 phases.
+**Prerequisites:** `uv` and Docker; for phase 6 a filled `.env`, the desktop test profile and a copy of the collection.
+**Estimated effort:** about 4 sessions across 6 phases.
 
 ## Open Risks & Assumptions
 
-- Whether the real collection has tagged notes of other note types is unknown until phase 5.
+- Whether the real collection has tagged notes of other note types is unknown until phase 6.
 - The state of the working copy after a sync interrupted half-way was not tested.
 - The unbury done by the deck counts was observed to stay local with the pinned `anki`; a version upgrade could change that, and the phase 3 test would show it.
 
