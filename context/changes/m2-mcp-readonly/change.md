@@ -28,3 +28,12 @@ Scope set on 2026-12-07 (after a plan audit):
 - Smaller: duplicate matching also ignores a leading "be".
 - Settled in planning: the counts and the 7-day bound are config keys (`PASSIVE_N`, `FRESH_N`, `FAILED_N`, `FRESH_MIN_IVL`); spare places go to passive, then fresh, never to failed beyond its count; the 5-of-8 expression swap stays inside a group.
 - Dropped: leaving out yesterday's proposals (the seeded order already changes daily; the caller owns `exclude`).
+
+Phase 6 manual checks, run on 2026-12-07:
+
+- 6.3: a request without a token got 401. Login and all seven tools were checked with a scripted FastMCP client over HTTP, not with MCP Inspector.
+- 6.4: checked in Claude Code (`daily_phrases`, `today_status`).
+- 6.5: checked on a throwaway sync server with the built images and a synthetic collection; the desktop side was simulated with the `anki` library and the tool was called in process. Desktop Anki was not used.
+- 6.6: `preview.py` on a temporary copy of the local stack's working copy; the list was accepted.
+
+Known limit, left as is: a key phrase that itself ends like a sentence is left out of `daily_phrases` by the no-sentences rule, although the plan assumed key phrases are never sentences.

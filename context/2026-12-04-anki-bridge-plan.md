@@ -1,7 +1,7 @@
 # anki-bridge: self-hosted Anki sync + MCP server for Claude
 
 **Date:** 2026-12-04
-**Status:** In progress: phase 1 done (2026-12-04), phase 2 in progress (`context/changes/m2-mcp-readonly/`)
+**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/changes/m2-mcp-readonly/`)
 **Where this file lives:** `context/2026-12-04-anki-bridge-plan.md` (public repo); each phase is worked as a change in `context/changes/<change-id>/`
 
 > **For agentic workers:** work phase by phase, in order. Each phase ends with acceptance criteria; do not start the next phase until they pass. Steps use checkbox (`- [ ]`) syntax for tracking. Docs and comments in English.
@@ -56,7 +56,7 @@ Make an Anki collection available to Claude **without Anki running on a desktop 
 | Repo visibility | Public, MIT | Portfolio project; no secrets in code or images |
 | Phone client | AnkiDroid (2.16+) | Supports a custom sync server |
 | Delete | Not exposed through MCP; only suspend | A wrong tool call must never lose cards |
-| Full sync | Never uploaded by the server. Downloaded only into its own disposable working copy, when that copy holds nothing unsynced; otherwise stop and report | A full upload from the wrong side overwrites a whole collection; a download into the working copy loses nothing, and an unattended client must not wait for a person after every schema change on the desktop |
+| Full sync | Never uploaded by the server. Downloaded only into its own disposable working copy, when that copy holds nothing unsynced; never when the server's collection is empty (the library then asks for a full upload); otherwise stop and report | A full upload from the wrong side overwrites a whole collection; a download into the working copy loses nothing, and an unattended client must not wait for a person after every schema change on the desktop |
 | Where results go | Returned to Claude; Claude decides where to store them | The service knows nothing about the user's other tools |
 
 ---
@@ -85,7 +85,7 @@ Every MCP operation: take a process-wide lock → sync from `anki-sync` → do t
 ## Global constraints (hard rules)
 
 - Pin one `anki` package version in one place (`ANKI_VERSION` build arg) and use it for both images. It must match the desktop Anki version. Update server and clients together, never only one side.
-- The server **never** uploads a full sync. When a normal sync says a full sync is required, the server downloads the collection again only if the working copy holds nothing unsynced (it is empty, or the last sync back succeeded and nothing changed since), logs the download and goes on. In every other case the operation fails with `full_sync_required` and the user resolves it from the desktop.
+- The server **never** uploads a full sync. When a normal sync says a full sync is required, the server downloads the collection again only if the working copy holds nothing unsynced (it is empty, or the last sync back succeeded and nothing changed since), logs the download and goes on. It does not download when the server's collection is empty (the library then asks for a full upload). In every other case the operation fails with `full_sync_required` and the user resolves it from the desktop.
 - Note types and card templates are changed **only on the desktop**. MCP tools never touch models, templates or deck options.
 - No delete tools. Suspend only.
 - Never print, log or return secrets (sync password, OAuth secrets, ElevenLabs key).
@@ -101,7 +101,7 @@ Every MCP operation: take a process-wide lock → sync from `anki-sync` → do t
 - **Secret scanning in CI** (gitleaks or GitHub secret scanning with push protection) and Dependabot for pip, Actions and Docker.
 - **License:** MIT.
 - **Config, not hardcoding:** host names, allowed GitHub logins, note type and field names, deck names and tag lists come from env or `config.yaml` with defaults.
-- **README for strangers:** what it does and why, architecture diagram, MCP tools, quick start with `docker-compose.dev.yml`, security model (OAuth allowlist, no delete, no automatic full sync), demo screenshots or GIF with synthetic data.
+- **README for strangers:** what it does and why, architecture diagram, MCP tools, quick start with `docker-compose.dev.yml`, security model (OAuth allowlist, no delete, never a full upload), demo screenshots or GIF with synthetic data.
 
 ---
 
@@ -123,7 +123,8 @@ The defaults match the author's collection; all of them are config values.
 - `HARD_LAPSES=3`: a card with at least this many lapses counts as hard in `week_stats`.
 - `MATURE_IVL=21`: a card with an interval of at least this many days is mature (passive phrases in `daily_phrases`, young/mature split and mature count in `week_stats`).
 - `ACTIVE_TAG=aktywne`: the tag the user gives a phrase once it has been used actively (spoken or written in their own sentence). Notes without it are passive.
-- `PASSIVE_N=2`: places in `daily_phrases` kept for passive phrases; `0` turns the passive group off.
+- `PASSIVE_N=4`, `FRESH_N=2`, `FAILED_N=2`: places in `daily_phrases` for the passive, fresh and failed groups; `0` turns a group off.
+- `FRESH_MIN_IVL=7`: the smallest interval, in days, of a fresh phrase; it must be below `MATURE_IVL`.
 - `MAX_AUDIO_PER_CALL=30`: the most notes one call of `record_audio` (or `add_cards`) records, a cost limit for the paid TTS API.
 
 ### Reading cards
@@ -131,7 +132,7 @@ The defaults match the author's collection; all of them are config values.
 One module turns a note into `en`, `pl` and `wrong`; `daily_phrases` and `week_stats` use it, and `add_cards` writes the same shapes.
 
 - Basic note type: if the back has a key phrase (`<small><b>key phrase</b> = meaning</small>`), `en` = the key phrase and `pl` = its meaning. Otherwise `en` = the first bold text of the back and `pl` = the first line of the front without the prompt line and without a bracketed hint. HTML is stripped in both.
-- Cloze note type: `en` = the audio text field (the full sentence), `pl` = the hint field.
+- Cloze note type: `en` = the audio text field (the full sentence), `pl` = the hint field. When the audio text field is empty, `en` = the cloze text field without the cloze markers. `find_similar` reads cloze notes the same way.
 - `wrong` = the struck-through text on the back, if there is any; otherwise the field is left out.
 - ElevenLabs file names: `el_` + first 16 hex chars of `sha1("{voice}|{model}|{speed}|{text}")` + `.mp3`, so recordings made by earlier tools are reused.
 
@@ -147,7 +148,7 @@ All tools sync first. All return JSON. Errors are explicit (`full_sync_required`
 | `get_notes` | `ids` (≤100) | full fields + tags + card stats | Read-only |
 | `daily_phrases` | `date`, `n` (default 8), `exclude` (optional) | `[{id, en, pl, why}]` | Rules below |
 | `week_stats` | `from`, `to` | `{reviews, per_day, avg, minutes, minutes_per_day, retention, retention_young, retention_mature, ratings:{again, hard, good, easy}, prev_week:{reviews, minutes, retention}, added, mature:{start, end}, by_deck:[{deck, reviews, retention}], by_note_type:[{note_type, reviews, retention}], hard:[{id, en, pl, wrong, lapses}], failed_this_week:[{id, en, pl, wrong}]}` | Rules below |
-| `today_status` | `days` (forecast length, default 7, ≤30) | `{date, queue:{new, learning, review}, overdue, done, studied:{reviews, new, minutes}, forecast:{<date>: due}, new_waiting, last_review}` | Read-only. Rules below |
+| `today_status` | none until phase 6, then `days` (forecast length, default 7, ≤30) | `{date, queue:{new, learning, review}, overdue, done, studied:{reviews, new, minutes}, forecast:{<date>: due}, new_waiting, last_review}` | Read-only. Rules below |
 | `find_similar` | `text`, `native` (optional), `threshold` | `[{id, front, back, score}]` | rapidfuzz first; embeddings later if needed |
 | `add_cards` | `deck`, `cards` (structured, see below), `record_audio` (default true) | `{added:[id], skipped:[{card, similar_to}]}` | Formats HTML per the collection model; skips duplicates |
 | `update_note` | `id`, `fields` (front, back, audio text only) | updated note | The audio file field changes only through `record_audio` |
@@ -156,24 +157,25 @@ All tools sync first. All return JSON. Errors are explicit (`full_sync_required`
 | `record_audio` | `note_ids` or `query` (default: notes with an empty audio file field), `dry_run` (default false) | `{recorded, skipped, failed, remaining}` | ElevenLabs, no interactive review. At most `MAX_AUDIO_PER_CALL` notes per call; `remaining` counts the rest. `dry_run` only counts, so the caller sees the cost first |
 | `sync_now` | none | sync result | Diagnostics |
 
-Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `mature`, `by_deck` and `by_note_type`; `today_status` `forecast` and `studied`. Callers must accept their absence until then.
+Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `mature`, `by_deck` and `by_note_type`; `today_status` `forecast` and `studied`, with its `days` input. Callers must accept their absence until then.
 
 ### `daily_phrases` rules
 
-1. Candidates are notes of the basic note type with any tag from `PHRASE_TAGS`, in `PARENT_DECK`, not suspended, not new. Cloze notes are never candidates: a gap in one word is not a phrase to use.
+1. Candidates are notes of the basic note type with any tag from `PHRASE_TAGS`, in `PARENT_DECK`, not suspended, not new. Cloze notes are never candidates: a gap in one word is not a phrase to use. A note whose `en` is a whole sentence is in no group either; the key phrase of a sentence card is not a sentence, so such a note stays.
 2. Three groups, in priority order:
-   - failed: failed at least once in the last 7 days (`rated:7:1`);
-   - fresh: interval under `MATURE_IVL` days (`prop:ivl<21` with the default);
-   - passive: interval of at least `MATURE_IVL` days and no `ACTIVE_TAG`: phrases the user recalls on a card but has not yet used actively. Moving them into active use is what the list is for, so they get places of their own (rule 3).
+   - failed: failed at least once in the last 7 days (`rated:7:1`), and the newest answer on any card of the note is not Again;
+   - fresh: interval from `FRESH_MIN_IVL` to under `MATURE_IVL` days (7 to 20 with the defaults), not failed in the last 7 days;
+   - passive: interval of at least `MATURE_IVL` days, no `ACTIVE_TAG`, not failed in the last 7 days: phrases the user recalls on a card but has not yet used actively. Moving them into active use is what the list is for, so they get the most places (rule 3).
 
-   A note belongs to the first group it matches. All groups are relative to today; `date` only seeds the order inside each group, so one date gives one list for an unchanged collection.
+   A note belongs to the first group it matches. A note failed in the last 7 days whose newest answer is still Again is in no group: it is being relearned. All groups are relative to today; `date` only seeds the order inside each group, so one date gives one list for an unchanged collection.
 3. Filling the `n` places:
-   - up to `PASSIVE_N` places go to passive candidates, the rest to failed, then fresh;
-   - when failed and fresh do not fill their places, more passive candidates fill the rest;
-   - then at least `ceil(5n/8)` (5 of 8) are multi-word expressions (two or more words, not a whole sentence) when enough candidates exist; the lowest-priority other candidates make room for them. A swap never brings the passive items below `min(PASSIVE_N, passive candidates)`: a passive item is replaced only by a passive expression.
-4. `en` and `pl` come from "Reading cards" above. `en` contains no list separators: commas and semicolons are dropped inside a sentence and turn into " / " between variants.
-5. A candidate is dropped when its `en` matches a phrase in `exclude` (the caller passes what the user already chose in the last days) or an earlier candidate. Matching ignores case, punctuation, apostrophes and a leading "to".
-6. `why` = `failed`, `fresh` or `passive`. Fewer than `n` items come back when there are not enough candidates.
+   - group by group in the order passive (`PASSIVE_N`), fresh (`FRESH_N`), failed (`FAILED_N`), until `n` items are chosen (`n=5` with the defaults: 4 passive, 1 fresh);
+   - places left after that go to more passive, then more fresh; failed never exceeds `FAILED_N`, and a group with `0` places gets none;
+   - then at least `ceil(5n/8)` (5 of 8) are multi-word expressions (two or more words in the first variant, not counting a leading "to" or article) when enough candidates exist: a chosen single word gives way to an unchosen expression of the same group (failed words first, then fresh, then passive), so the count per group never changes;
+   - the result is ordered failed, fresh, passive.
+4. `en` and `pl` come from "Reading cards" above. `en` contains no list separators: commas and semicolons turn into " / " between variants.
+5. A candidate is dropped when its `en` matches a phrase in `exclude` (the caller passes what the user already chose in the last days) or an earlier candidate. Matching ignores case, punctuation, apostrophes and a leading "to", "be" or "to be".
+6. `why` = `failed`, `fresh` or `passive`. Fewer than `n` items come back when the groups run out.
 
 ### `week_stats` rules
 
@@ -182,7 +184,7 @@ Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `matur
 3. `added`: notes created in the range.
 4. `mature`: not suspended notes with at least one mature card, counted at the start of `from` and at the end of `to`. A card's interval at a moment is the interval set by its last answer before it, from the review log, so a past range gives the same numbers later. The difference is how much of the vocabulary became long-term in the range.
 5. `by_deck` and `by_note_type`: `reviews` and `retention` of the answers in the range, grouped by the card's current deck (full name, e.g. `Parent::Words`) and by note type; most reviews first. They show which source of cards holds and which keeps failing.
-6. `hard`: not suspended notes with a card that has at least `HARD_LAPSES` lapses, most lapses first, at most 10.
+6. `hard`: notes with a not suspended card that has at least `HARD_LAPSES` lapses, most lapses first, at most 10. The value of a note (`lapses`) is that of its worst not suspended card.
 7. `failed_this_week`: notes answered Again in the range, most failures first, at most 20.
 8. `en`, `pl` and `wrong` come from "Reading cards" (cloze notes included).
 
@@ -190,14 +192,14 @@ Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `matur
 
 What the collection says about today, for a morning check without the user present.
 
-1. Scope: cards in `PARENT_DECK`, not suspended and not buried. `date` is today's Anki day (it starts at the collection's rollover hour).
+1. Scope: cards in `PARENT_DECK`, not suspended and not buried (`last_review`, rule 8, is the exception). `date` is today's Anki day (it starts at the collection's rollover hour).
 2. `queue`: what Anki would show today for `PARENT_DECK`, after today's answers and with the deck limits applied (the scheduler's counts for the deck).
 3. `overdue`: review cards due before today.
 4. `done`: `true` when `queue.learning` and `queue.review` are 0. New cards do not count: how many to learn a day is the user's setting.
 5. `studied`: today's answers (`reviews`), the cards among them answered for the first time ever (`new`) and the time spent (`minutes`, as in `week_stats`).
-6. `forecast`: review cards due on each of the next `days` days after today, by the current schedule (no simulation of future answers).
+6. `forecast`: review cards due on each of the next `days` days after today (the `days` input arrives with this field), by the current schedule (no simulation of future answers).
 7. `new_waiting`: all new cards in scope, i.e. the backlog of cards added but not yet studied. With `queue.new` the caller can tell how many days it lasts at today's limit.
-8. `last_review`: time of the newest answer in scope (ISO 8601, UTC), or `null`. The working copy only knows answers that devices have synced, so an old value tells the caller a device has probably not synced and today's numbers may be incomplete.
+8. `last_review`: time of the newest answer on any card of `PARENT_DECK`, suspended and buried ones included (ISO 8601, UTC), or `null`. The working copy only knows answers that devices have synced, so an old value tells the caller a device has probably not synced and today's numbers may be incomplete.
 
 ### `add_cards` input
 
@@ -233,13 +235,13 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 
 ### Phase 2. MCP server, read-only, locally (1–2 evenings)
 
-- [ ] `mcp/` package: FastMCP app, Streamable HTTP on `:8000`, `/health` endpoint.
-- [ ] Collection wrapper: working copy in a volume, process-wide lock, sync before/after every operation through `anki-internal` (`http://anki-sync:8080/`). Use the sync API of the pinned `anki` version (`sync_login`, `sync_collection`, media sync); verify the exact calls against that version's pylib. On "full sync required": download again when the working copy holds nothing unsynced (see the global constraints), otherwise raise `full_sync_required` and do nothing else.
-- [ ] Config loader (env + `config.yaml`) for the collection model above.
-- [ ] Tools: `search_notes`, `get_notes`, `week_stats`, `daily_phrases`, `today_status`, `find_similar`, `sync_now`; `week_stats` and `today_status` without the fields that come in phase 6.
-- [ ] OAuth with the GitHub provider; allowlist from `ALLOWED_GITHUB_LOGINS`.
-- [ ] Tests (pytest) on a synthetic collection built in the test: `daily_phrases` rules, HTML stripping, reading every back variant (key phrase preferred over the bold sentence), cloze notes excluded from `daily_phrases` and read from their own fields in `week_stats`, the passive group (`ACTIVE_TAG` excludes a note, `PASSIVE_N` places kept also when failed cards could fill the list, empty places filled by more passive items, the expression rule never drops passive items below `PASSIVE_N`, `PASSIVE_N=0` turns it off), `week_stats` ratings, `HARD_LAPSES`, minutes, young/mature retention, `today_status` (queue with deck limits, overdue, `done`, `new_waiting`, `last_review` `null` on an empty collection), `search_notes` total, similarity threshold, full-sync guard (download again only with nothing unsynced, otherwise fail), auth rejection.
-- [ ] Manual check with MCP Inspector and Claude Code against the local stack.
+- [x] `mcp/` package: FastMCP app, Streamable HTTP on `:8000`, `/health` endpoint.
+- [x] Collection wrapper: working copy in a volume, process-wide lock, sync before/after every operation through `anki-internal` (`http://anki-sync:8080/`). Use the sync API of the pinned `anki` version (`sync_login`, `sync_collection`, media sync); verify the exact calls against that version's pylib. On "full sync required": download again when the working copy holds nothing unsynced (see the global constraints), otherwise raise `full_sync_required` and do nothing else.
+- [x] Config loader (env + `config.yaml`) for the collection model above.
+- [x] Tools: `search_notes`, `get_notes`, `week_stats`, `daily_phrases`, `today_status`, `find_similar`, `sync_now`; `week_stats` and `today_status` without the fields that come in phase 6.
+- [x] OAuth with the GitHub provider; allowlist from `ALLOWED_GITHUB_LOGINS`.
+- [x] Tests (pytest) on a synthetic collection built in the test: `daily_phrases` rules, HTML stripping, reading every back variant (key phrase preferred over the bold sentence), cloze notes excluded from `daily_phrases` and read from their own fields in `week_stats`, whole sentences left out of `daily_phrases` (key phrases of sentence cards kept), the group conditions (a failed note whose newest answer is Again left out, fresh from `FRESH_MIN_IVL`, `ACTIVE_TAG` excludes a note from passive), places per group (4/2/2, spare places to passive then fresh, never to failed beyond `FAILED_N`, `n` below the places, a count of 0 turns its group off), the expression swap inside a group, duplicates and `exclude` ignoring a leading "be", `week_stats` ratings, `HARD_LAPSES`, minutes, young/mature retention, `today_status` (queue with deck limits, overdue, `done`, `new_waiting`, `last_review` `null` on an empty collection), `search_notes` total, similarity threshold, full-sync guard (download again only with nothing unsynced, otherwise fail), auth rejection.
+- [x] Manual check with MCP Inspector and Claude Code against the local stack.
 
 **Done when:** tests pass; `daily_phrases` on a local copy of a real collection gives a sensible list (the copy never leaves the machine); a request without a token gets 401.
 
@@ -348,7 +350,7 @@ anki-bridge/
 
 | Risk | Mitigation |
 |------|------------|
-| Full sync overwrites the real collection | Server never full-syncs; migration only in phase 4 with backups; schema changes only on desktop |
+| Full sync overwrites the real collection | Server never uploads a full sync; migration only in phase 4 with backups; schema changes only on desktop |
 | Client and server `anki` versions drift | One `ANKI_VERSION`; update the server image in the same week as the desktop |
 | Endpoint exposed without auth | OAuth allowlist; uptime check expects 401 without a token |
 | Personal data leaks into the public repo | `.gitignore`, synthetic fixtures, secret scanning, deployment details only in the private plan |
