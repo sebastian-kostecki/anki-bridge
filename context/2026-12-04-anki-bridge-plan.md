@@ -1,0 +1,353 @@
+# anki-bridge: self-hosted Anki sync + MCP server for Claude
+
+**Date:** 2026-12-04
+**Status:** In progress: phase 1 done (2026-12-04), phase 2 in progress (`context/changes/m2-mcp-readonly/`)
+**Where this file lives:** `context/2026-12-04-anki-bridge-plan.md` (public repo); each phase is worked as a change in `context/changes/<change-id>/`
+
+> **For agentic workers:** work phase by phase, in order. Each phase ends with acceptance criteria; do not start the next phase until they pass. Steps use checkbox (`- [ ]`) syntax for tracking. Docs and comments in English.
+>
+> This repo is **public**. Anything specific to the author's server, backups, monitoring or personal routine lives in a separate private deployment plan, not here. Never add hostnames of private services, internal network details, schedules or personal data to this repo.
+
+---
+
+## Goal
+
+Make an Anki collection available to Claude **without Anki running on a desktop computer**, so the integration can be fully automated:
+
+- a scheduled Claude task prepares "today's phrases" from the collection every morning,
+- after a voice conversation on the phone, Claude adds cards straight to Anki (with duplicate check and ElevenLabs audio), with no file export or import,
+- once a week Claude writes a summary of the week's reviews.
+
+## Starting point (the thing we replace)
+
+- Anki desktop with the AnkiConnect add-on, syncing to AnkiWeb; the phone syncs to AnkiWeb.
+- Claude reaches Anki through a local stdio MCP server. It only works while the computer is on and Anki is open.
+- Cards are added by importing `.txt` files or through AnkiConnect.
+- A local script fills an audio field with ElevenLabs recordings through AnkiConnect.
+
+---
+
+## Naming
+
+| Thing | Name |
+|-------|------|
+| Repo | `anki-bridge` |
+| Sync server container | `anki-sync` |
+| MCP server container | `anki-mcp` |
+| Sync host | `${SYNC_HOST_NAME}` (e.g. `anki.example.com`) |
+| MCP host | `${MCP_HOST_NAME}` (e.g. `anki-mcp.example.com`) |
+| Internal network | `anki-internal` (MCP ↔ sync only, the reverse proxy does not join) |
+| Images | `ghcr.io/<owner>/anki-bridge-sync`, `ghcr.io/<owner>/anki-bridge-mcp` |
+
+---
+
+## Decisions
+
+| Topic | Choice | Why |
+|-------|--------|-----|
+| Sync backend | Anki's built-in sync server (`python -m anki.syncserver`) instead of AnkiWeb | Data on own server; AnkiWeb has no official API |
+| Anki engine in the service | Python package `anki` (same engine as desktop) | Only maintained way to read/write a collection without the GUI |
+| MCP framework | FastMCP (Python), Streamable HTTP transport | Remote MCP for a claude.ai custom connector; built-in OAuth providers |
+| MCP auth | OAuth via GitHub, allowlist of GitHub logins from env | Claude connectors cannot pass interactive SSO gateways; no open endpoint, ever |
+| Sync auth | `SYNC_USER1=user:password` with `PASSWORDS_HASHED=1` | Anki clients only support the sync server's own login |
+| Reverse proxy | Any HTTPS reverse proxy; the production compose ships Traefik labels behind an override file | Deployment-specific details stay outside the repo |
+| Images | Built in GitHub Actions, pushed to GHCR (public); the server only pulls | Small servers should not build images |
+| Repo layout | One repo, both services, one compose | One place to pin the `anki` version for both services |
+| Repo visibility | Public, MIT | Portfolio project; no secrets in code or images |
+| Phone client | AnkiDroid (2.16+) | Supports a custom sync server |
+| Delete | Not exposed through MCP; only suspend | A wrong tool call must never lose cards |
+| Full sync | Never automatic from the server; stop and report | A full sync from the wrong side overwrites a whole collection |
+| Where results go | Returned to Claude; Claude decides where to store them | The service knows nothing about the user's other tools |
+
+---
+
+## Architecture
+
+```text
+Phone (AnkiDroid) ──┐
+Desktop Anki ───────┤  HTTPS (reverse proxy)
+                    ▼
+             SYNC_HOST_NAME ──► anki-sync :8080   (SYNC_BASE volume: collection + media)
+                                      ▲
+                                      │ anki-internal (plain HTTP, no internet)
+                                      │
+claude.ai connector ──► MCP_HOST_NAME ──► anki-mcp :8000
+(chats, phone,                        │  working copy of the collection (disposable volume)
+ scheduled tasks)                     │  outbound: GitHub OAuth, ElevenLabs API
+                                      ▼
+                         results returned to Claude
+```
+
+Every MCP operation: take a process-wide lock → sync from `anki-sync` → do the work → sync back → release. One operation at a time.
+
+---
+
+## Global constraints (hard rules)
+
+- Pin one `anki` package version in one place (`ANKI_VERSION` build arg) and use it for both images. It must match the desktop Anki version. Update server and clients together, never only one side.
+- The server **never** performs a full sync. If a normal sync says a full sync is required, the operation fails with `full_sync_required`; the user resolves it from the desktop.
+- Note types and card templates are changed **only on the desktop**. MCP tools never touch models, templates or deck options.
+- No delete tools. Suspend only.
+- Never print, log or return secrets (sync password, OAuth secrets, ElevenLabs key).
+- `MAX_SYNC_PAYLOAD_MEGS` stays at 100 or below (many proxies and CDNs reject larger request bodies).
+- Containers get `mem_limit` values; defaults 192m for `anki-sync`, 384m for `anki-mcp`.
+- Docs and comments in English.
+- **Transport-agnostic core:** all logic (`phrases`, `stats`, `similar`, `cards`, `audio`, `collection`) lives in plain Python modules that know nothing about MCP. `server.py` is a thin MCP adapter over them, so a REST adapter for another client (e.g. a future learning app) can be added later without touching the logic. Results identify notes by Anki note id, so other systems can reference cards without copying them.
+
+## Public repo rules
+
+- **No personal data, ever:** no collection files (`*.anki2`, `*.apkg`, `*.colpkg`, media folders), no real cards, no hostnames, IPs, network subnets or schedules of a real deployment. `.gitignore` covers collection files, `.env`, `data/`, `docker-compose.override.yml`. Test fixtures are synthetic collections built in code.
+- **Secrets only in `.env` on the server** and in the user's password manager; `.env.example` has placeholders.
+- **Secret scanning in CI** (gitleaks or GitHub secret scanning with push protection) and Dependabot for pip, Actions and Docker.
+- **License:** MIT.
+- **Config, not hardcoding:** host names, allowed GitHub logins, note type and field names, deck names and tag lists come from env or `config.yaml` with defaults.
+- **README for strangers:** what it does and why, architecture diagram, MCP tools, quick start with `docker-compose.dev.yml`, security model (OAuth allowlist, no delete, no automatic full sync), demo screenshots or GIF with synthetic data.
+
+---
+
+## Collection model (configurable, defaults shown)
+
+The defaults match the author's collection; all of them are config values.
+
+- `PARENT_DECK=Angielski`, subdecks for words, conversation cards and weekly phrases.
+- Note type `Basic + Audio`, fields: `Front` (native language + hint), `Back` (English + note), `Audio` (plain English text for TTS/ElevenLabs), `Nagranie` (`[sound:el_<hash>.mp3]`, empty until recorded). Configured as `FIELD_FRONT`, `FIELD_BACK`, `FIELD_AUDIO_TEXT`, `FIELD_AUDIO_FILE`.
+- Cloze note type `Luka + Audio` for a mistake in one small word (a preposition, an article, a verb ending), fields: `Tekst` (the sentence with the word as `{{c1::word}}`), `Podpowiedz` (short native-language meaning), `Audio`, `Nagranie` (the same audio fields as above). Configured as `CLOZE_NOTE_TYPE`, `CLOZE_FIELD_TEXT`, `CLOZE_FIELD_HINT`.
+- Front HTML: `<native sentence or meaning><br><small style='color:#888'>{FRONT_PROMPT}</small>`, optionally followed by a hint on a new line in brackets, small and grey, e.g. `<br><span style='color:#888;font-size:0.7em'>(użyj: make sure)</span>`.
+- Back HTML, one of four variants:
+  - word: `<b>english phrase</b><br><br><i>example sentence</i>`, optionally `<br><small>note</small>`;
+  - sentence with a key phrase: `<b>English sentence.</b><br><br><small><b>key phrase</b> = native meaning</small>`;
+  - mistake: `<b>Correct sentence.</b><br><br><span style='color:#a33'>{WRONG_LABEL} <s>wrong sentence</s></span><br><small>short rule</small>`;
+  - sentence with a note: `<b>English sentence.</b><br><br><small>note</small>` (e.g. the learner's own version, or the word it replaces).
+- Defaults: `FRONT_PROMPT=Powiedz po angielsku`, `WRONG_LABEL=Nie:`.
+- Phrase tags (used by `daily_phrases`): `PHRASE_TAGS=slowa,slowo,zwrot,zwroty,fraza,lacznik,zamiennik,brakowalo,naturalniej,kolokacja`.
+- `HARD_LAPSES=3`: a card with at least this many lapses counts as hard in `week_stats`.
+- `MATURE_IVL=21`: a card with an interval of at least this many days is mature (passive phrases in `daily_phrases`, young/mature split and mature count in `week_stats`).
+- `ACTIVE_TAG=aktywne`: the tag the user gives a phrase once it has been used actively (spoken or written in their own sentence). Notes without it are passive.
+- `PASSIVE_N=2`: places in `daily_phrases` kept for passive phrases; `0` turns the passive group off.
+
+### Reading cards
+
+One module turns a note into `en`, `pl` and `wrong`; `daily_phrases` and `week_stats` use it, and `add_cards` writes the same shapes.
+
+- Basic note type: if the back has a key phrase (`<small><b>key phrase</b> = meaning</small>`), `en` = the key phrase and `pl` = its meaning. Otherwise `en` = the first bold text of the back and `pl` = the first line of the front without the prompt line and without a bracketed hint. HTML is stripped in both.
+- Cloze note type: `en` = the audio text field (the full sentence), `pl` = the hint field.
+- `wrong` = the struck-through text on the back, if there is any; otherwise the field is left out.
+- ElevenLabs file names: `el_` + first 16 hex chars of `sha1("{voice}|{model}|{speed}|{text}")` + `.mp3`, so recordings made by earlier tools are reused.
+
+---
+
+## MCP tools (contracts)
+
+All tools sync first. All return JSON. Errors are explicit (`full_sync_required`, `sync_failed`, `not_found`, `validation_error`).
+
+| Tool | Input | Output | Notes |
+|------|-------|--------|-------|
+| `search_notes` | `query` (Anki search syntax), `limit` (≤100) | `{total, notes:[{id, front, back, tags, deck, interval, lapses}]}`, HTML stripped | Read-only. `total` counts every match, also beyond `limit` |
+| `get_notes` | `ids` (≤100) | full fields + tags + card stats | Read-only |
+| `daily_phrases` | `date`, `n` (default 8), `exclude` (optional) | `[{id, en, pl, why}]` | Rules below |
+| `week_stats` | `from`, `to` | `{reviews, per_day, avg, minutes, minutes_per_day, retention, retention_young, retention_mature, ratings:{again, hard, good, easy}, prev_week:{reviews, minutes, retention}, added, mature:{start, end}, by_deck:[{deck, reviews, retention}], by_note_type:[{note_type, reviews, retention}], hard:[{id, en, pl, wrong, lapses}], failed_this_week:[{id, en, pl, wrong}]}` | Rules below |
+| `today_status` | `days` (forecast length, default 7, ≤30) | `{date, queue:{new, learning, review}, overdue, done, studied:{reviews, new, minutes}, forecast:{<date>: due}, new_waiting, last_review}` | Read-only. Rules below |
+| `find_similar` | `text`, `native` (optional), `threshold` | `[{id, front, back, score}]` | rapidfuzz first; embeddings later if needed |
+| `add_cards` | `deck`, `cards` (structured, see below), `record_audio` (default true) | `{added:[id], skipped:[{card, similar_to}]}` | Formats HTML per the collection model; skips duplicates |
+| `update_note` | `id`, `fields` (front, back, audio text only) | updated note | The audio file field changes only through `record_audio` |
+| `suspend` / `unsuspend` | `note_ids` | counts | All cards of the notes |
+| `add_tags` / `remove_tags` | `note_ids`, `tags` | counts | |
+| `record_audio` | `note_ids` or `query` (default: notes with an empty audio file field) | `{recorded, skipped, failed}` | ElevenLabs, no interactive review |
+| `sync_now` | none | sync result | Diagnostics |
+
+### `daily_phrases` rules
+
+1. Candidates are notes of the basic note type with any tag from `PHRASE_TAGS`, in `PARENT_DECK`, not suspended, not new. Cloze notes are never candidates: a gap in one word is not a phrase to use.
+2. Three groups, in priority order:
+   - failed: failed at least once in the last 7 days (`rated:7:1`);
+   - fresh: interval under `MATURE_IVL` days (`prop:ivl<21` with the default);
+   - passive: interval of at least `MATURE_IVL` days and no `ACTIVE_TAG`: phrases the user recalls on a card but has not yet used actively. Moving them into active use is what the list is for, so they get places of their own (rule 3).
+
+   A note belongs to the first group it matches. All groups are relative to today; `date` only seeds the order inside each group, so one date gives one list for an unchanged collection.
+3. Filling the `n` places:
+   - up to `PASSIVE_N` places go to passive candidates, the rest to failed, then fresh;
+   - when failed and fresh do not fill their places, more passive candidates fill the rest;
+   - then at least `ceil(5n/8)` (5 of 8) are multi-word expressions (two or more words, not a whole sentence) when enough candidates exist; the lowest-priority other candidates make room for them. A swap never brings the passive items below `min(PASSIVE_N, passive candidates)`: a passive item is replaced only by a passive expression.
+4. `en` and `pl` come from "Reading cards" above. `en` contains no list separators: commas and semicolons are dropped inside a sentence and turn into " / " between variants.
+5. A candidate is dropped when its `en` matches a phrase in `exclude` (the caller passes what the user already chose in the last days) or an earlier candidate. Matching ignores case, punctuation, apostrophes and a leading "to".
+6. `why` = `failed`, `fresh` or `passive`. Fewer than `n` items come back when there are not enough candidates.
+
+### `week_stats` rules
+
+1. Scope: cards in `PARENT_DECK`. Days start at the collection's rollover hour; `from` and `to` are inclusive.
+2. `reviews`, `per_day`, `avg` (reviews divided by the days in the range), `ratings` (answers per button): every answer in the range. `minutes` and `minutes_per_day` (`{<date>: minutes}`): time spent answering, the sum of the answer times in the review log, rounded to whole minutes. `retention`: share of answers other than Again among answers to review cards. `retention_young` and `retention_mature`: the same, split by the interval the card had before the answer (under / at least `MATURE_IVL` days). Any retention is `null` when there were no answers to review cards. `prev_week`: `reviews`, `minutes` and `retention` for the same number of days just before `from`.
+3. `added`: notes created in the range.
+4. `mature`: not suspended notes with at least one mature card, counted at the start of `from` and at the end of `to`. A card's interval at a moment is the interval set by its last answer before it, from the review log, so a past range gives the same numbers later. The difference is how much of the vocabulary became long-term in the range.
+5. `by_deck` and `by_note_type`: `reviews` and `retention` of the answers in the range, grouped by the card's current deck (full name, e.g. `Parent::Words`) and by note type; most reviews first. They show which source of cards holds and which keeps failing.
+6. `hard`: not suspended notes with a card that has at least `HARD_LAPSES` lapses, most lapses first, at most 10.
+7. `failed_this_week`: notes answered Again in the range, most failures first, at most 20.
+8. `en`, `pl` and `wrong` come from "Reading cards" (cloze notes included).
+
+### `today_status` rules
+
+What the collection says about today, for a morning check without the user present.
+
+1. Scope: cards in `PARENT_DECK`, not suspended and not buried. `date` is today's Anki day (it starts at the collection's rollover hour).
+2. `queue`: what Anki would show today for `PARENT_DECK`, after today's answers and with the deck limits applied (the scheduler's counts for the deck).
+3. `overdue`: review cards due before today.
+4. `done`: `true` when `queue.learning` and `queue.review` are 0. New cards do not count: how many to learn a day is the user's setting.
+5. `studied`: today's answers (`reviews`), the cards among them answered for the first time ever (`new`) and the time spent (`minutes`, as in `week_stats`).
+6. `forecast`: review cards due on each of the next `days` days after today, by the current schedule (no simulation of future answers).
+7. `new_waiting`: all new cards in scope, i.e. the backlog of cards added but not yet studied. With `queue.new` the caller can tell how many days it lasts at today's limit.
+8. `last_review`: time of the newest answer in scope (ISO 8601, UTC), or `null`. The working copy only knows answers that devices have synced, so an old value tells the caller a device has probably not synced and today's numbers may be incomplete.
+
+### `add_cards` input
+
+Each card is one of:
+
+- basic: `{native, en, hint?, key?: {en, native}, example?, wrong?, rule?, note?, audio?, tags}`. `example` makes a word card, `wrong` (with `rule`) a mistake card, `key` a sentence with a key phrase, `note` a sentence with a note. The front is `native`, the prompt line and `hint`.
+- cloze: `{cloze, hint, audio?, tags}`, where `cloze` is the sentence with `{{c1::…}}`; uses the cloze note type.
+
+The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a full stop and `example`; cloze: the sentence without the markers). A card is skipped as a duplicate when `find_similar` finds its sentence, or when its `key.en` (or, for a word card, its `en`) matches a key phrase already in the collection, compared as in `daily_phrases` rule 5.
+
+---
+
+## Phases
+
+### Phase 0. Preparation (about 15 minutes)
+
+- [ ] AnkiDroid updated to the latest version; find its custom sync server setting.
+- [ ] Note the desktop Anki version (Help → About). This is `ANKI_VERSION`.
+- [ ] Create the public GitHub repo, MIT license, this file in `context/`.
+- [ ] Create a GitHub OAuth App for the MCP server (callback URL decided in phase 2). Keep the client id and secret in a password manager.
+- [ ] Generate the sync password; keep it in a password manager.
+
+**Done when:** version noted, repo exists, secrets stored outside the repo.
+
+### Phase 1. Sync server, locally (1 evening)
+
+- [ ] `sync/Dockerfile`: python-slim, `pip install anki==${ANKI_VERSION}`, non-root user, `CMD python -m anki.syncserver`. Base it on the user-contributed Dockerfile in the Anki repo (`docs/syncserver`).
+- [ ] `docker-compose.yml` (production shape, no host-specific values) and `docker-compose.dev.yml` (port published on localhost, local volume).
+- [ ] `.env.example` with `SYNC_USER1`, `PASSWORDS_HASHED`, `SYNC_BASE=/data`, `SYNC_HOST=0.0.0.0`, `SYNC_PORT=8080`, `MAX_SYNC_PAYLOAD_MEGS=100`.
+- [ ] In desktop Anki, create a **separate profile `test`** (never the main profile). Add 5 cards of the configured note type, one with an mp3. Point it at `http://localhost:8080/`.
+
+**Done when:** the `test` profile syncs cards and media both ways, also after `docker compose down && up`.
+
+### Phase 2. MCP server, read-only, locally (1–2 evenings)
+
+- [ ] `mcp/` package: FastMCP app, Streamable HTTP on `:8000`, `/health` endpoint.
+- [ ] Collection wrapper: working copy in a volume, process-wide lock, sync before/after every operation through `anki-internal` (`http://anki-sync:8080/`). Use the sync API of the pinned `anki` version (`sync_login`, `sync_collection`, media sync); verify the exact calls against that version's pylib. On "full sync required": raise `full_sync_required`, do nothing else.
+- [ ] Config loader (env + `config.yaml`) for the collection model above.
+- [ ] Tools: `search_notes`, `get_notes`, `week_stats`, `daily_phrases`, `today_status`, `find_similar`, `sync_now`.
+- [ ] OAuth with the GitHub provider; allowlist from `ALLOWED_GITHUB_LOGINS`.
+- [ ] Tests (pytest) on a synthetic collection built in the test: `daily_phrases` rules, HTML stripping, reading every back variant (key phrase preferred over the bold sentence), cloze notes excluded from `daily_phrases` and read from their own fields in `week_stats`, the passive group (`ACTIVE_TAG` excludes a note, `PASSIVE_N` places kept also when failed cards could fill the list, empty places filled by more passive items, the expression rule never drops passive items below `PASSIVE_N`, `PASSIVE_N=0` turns it off), `week_stats` ratings, `HARD_LAPSES`, minutes, young/mature retention, `mature` at the start and end of a past range, `by_deck` and `by_note_type`, `today_status` (queue with deck limits, overdue, `done`, `studied.new` only for first answers, forecast, `new_waiting`, `last_review` `null` on an empty collection), `search_notes` total, similarity threshold, full-sync guard, auth rejection.
+- [ ] Manual check with MCP Inspector and Claude Code against the local stack.
+
+**Done when:** tests pass; `daily_phrases` on a local copy of a real collection gives a sensible list (the copy never leaves the machine); a request without a token gets 401.
+
+### Phase 3. Images and production compose (1 evening)
+
+- [ ] GitHub Actions: tests, then build both images on push to `main` and on tags, push to GHCR with `latest` and the commit SHA.
+- [ ] `scripts/deploy.sh`: pull images, `docker compose up -d`, wait for `/health`.
+- [ ] Production compose: no published ports, `mem_limit`, `anki-sync` on `anki-internal` only plus the proxy network, `anki-mcp` on `anki-internal`, the proxy network and an outbound network. Reverse-proxy labels and network names come from `docker-compose.override.yml`, which is git-ignored; `docker-compose.override.example.yml` shows a Traefik example with placeholders.
+- [ ] Deployment to a real server follows the private deployment plan.
+
+**Done when:** CI is green, images are public on GHCR, the stack starts from the images with only `.env` and an override file.
+
+### Phase 4. Move the real collection (30–45 minutes, weekend morning)
+
+- [ ] Desktop: File → Create Backup; also copy the profile folder.
+- [ ] Last sync with AnkiWeb on every device.
+- [ ] Desktop main profile: set the sync URL to `https://${SYNC_HOST_NAME}/`, log in with the sync user, choose **Upload** on the full-sync prompt.
+- [ ] AnkiDroid: same URL and user in the custom sync server setting, choose **Download**.
+- [ ] Verify note count, suspended cards, media, and that a review done on the phone shows on the desktop after sync.
+- [ ] Keep the AnkiWeb account for 2 weeks as a fallback.
+
+**Done when:** both devices sync daily with the new server for a few days without full-sync prompts.
+
+### Phase 5. Claude connector (about 30 minutes)
+
+- [ ] claude.ai → Settings → Connectors → add custom connector with `https://${MCP_HOST_NAME}/mcp`; log in with GitHub.
+- [ ] Test from the phone: "pokaż słowa dnia z Anki".
+- [ ] Remove the local stdio Anki MCP server from Claude desktop.
+
+**Done when:** Claude on the phone gets today's phrases with the computer off.
+
+### Phase 6. Write tools and audio (1 evening)
+
+- [ ] `add_cards` with structured input (see "`add_cards` input"), `find_similar` and key-phrase duplicate check (skip and report duplicates), HTML formatting per the collection model, read back by the same "Reading cards" module.
+- [ ] `update_note`, `suspend`/`unsuspend`, `add_tags`/`remove_tags`.
+- [ ] `record_audio`: ElevenLabs with the file naming above; store mp3 through the collection's media API; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, model and speed in `.env`. `add_cards` records audio for new cards by default.
+- [ ] Tests for formatting of every card variant of both note types (a card written by `add_cards` reads back to the same `en`, `pl` and `wrong`), duplicate skipping and the absence of delete operations.
+
+**Done when:** after a voice conversation on the phone, "dodaj karty do Anki" adds cards, skips a known duplicate, and the new cards play ElevenLabs audio after the next sync.
+
+### Phase 7. Operations
+
+Backups, monitoring and scheduled Claude tasks are deployment-specific and live in the private deployment plan. This repo only provides what they need:
+
+- [ ] `scripts/dump-collection.sh`: consistent `sqlite3 .backup` of the collection and a copy of media from the `anki-sync` volume to a target directory given as an argument (never deletes and recreates the target).
+- [ ] `/health` returns 200 only when the sync server answers; documented expected statuses for uptime checks (`/health` 200, `/mcp` without token 401).
+- [ ] `docs/operations.md`: backup, restore and upgrade procedure in general terms.
+
+**Done when:** a restore of a dump into a throwaway sync server lets the `test` profile sync from it.
+
+### Phase 8. Make it showable (1 evening, after 2 weeks of stable use)
+
+- [ ] README per "Public repo rules".
+- [ ] Demo: GIF or screenshots of Claude adding cards and returning today's phrases, with synthetic data only.
+- [ ] Badges: CI, license, latest image.
+- [ ] Release `v1.0.0` with a changelog.
+- [ ] Optional: a short write-up (problem, architecture, what was learned about MCP and self-hosting Anki).
+
+**Done when:** a stranger understands the project from the README in 2 minutes and runs the dev stack with one command.
+
+---
+
+## Repo layout (target)
+
+```text
+anki-bridge/
+├── context/
+│   ├── 2026-12-04-anki-bridge-plan.md   ← this file
+│   ├── changes/               ← in-flight changes (research, plan, reviews)
+│   ├── archive/               ← finished changes
+│   └── foundation/            ← living docs (e.g. lessons)
+├── docs/
+│   └── operations.md
+├── sync/Dockerfile
+├── mcp/
+│   ├── Dockerfile
+│   ├── pyproject.toml
+│   ├── anki_bridge/
+│   │   ├── server.py          ← FastMCP app, tools, /health
+│   │   ├── config.py          ← env + config.yaml
+│   │   ├── collection.py      ← working copy, lock, sync, full-sync guard
+│   │   ├── phrases.py         ← daily_phrases rules
+│   │   ├── stats.py           ← week_stats, today_status
+│   │   ├── similar.py         ← find_similar
+│   │   ├── cards.py           ← HTML formatting, add/update
+│   │   └── audio.py           ← ElevenLabs
+│   └── tests/
+├── docker-compose.yml
+├── docker-compose.dev.yml
+├── docker-compose.override.example.yml
+├── config.example.yaml
+├── .env.example
+├── scripts/deploy.sh
+├── scripts/dump-collection.sh
+├── LICENSE
+└── .github/workflows/ci.yml
+```
+
+---
+
+## Risks and rollback
+
+| Risk | Mitigation |
+|------|------------|
+| Full sync overwrites the real collection | Server never full-syncs; migration only in phase 4 with backups; schema changes only on desktop |
+| Client and server `anki` versions drift | One `ANKI_VERSION`; update the server image in the same week as the desktop |
+| Endpoint exposed without auth | OAuth allowlist; uptime check expects 401 without a token |
+| Personal data leaks into the public repo | `.gitignore`, synthetic fixtures, secret scanning, deployment details only in the private plan |
+| Something goes wrong in the first 2 weeks | Point the devices back to AnkiWeb, restore the desktop backup, full upload to AnkiWeb |
+
+## Open questions
+
+- Keep the old local ElevenLabs script for manual use, or retire it after phase 6?
+- Later, optional: a small Rust CLI (`ankictl today`, `ankictl add`) talking to `anki-mcp`.
