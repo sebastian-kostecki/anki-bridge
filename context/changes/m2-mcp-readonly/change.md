@@ -1,7 +1,7 @@
 ---
 change_id: m2-mcp-readonly
 title: Finish, verify and commit the read-only MCP server (phase 2)
-status: implementing
+status: implemented
 created: 2026-12-07
 updated: 2026-12-07
 archived_at: null

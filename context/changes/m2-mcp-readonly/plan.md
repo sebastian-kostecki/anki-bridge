@@ -476,12 +476,12 @@ Nothing is deployed yet, so the changed `search_notes` shape and `why` values br
 
 #### Automated
 
-- [x] 6.1 Full suite passes
-- [x] 6.2 Both images build
+- [x] 6.1 Full suite passes — bb144a9
+- [x] 6.2 Both images build — bb144a9
 
 #### Manual
 
-- [x] 6.3 401 without a token and MCP Inspector calls all seven tools
-- [x] 6.4 Claude Code gets daily_phrases and today_status
-- [x] 6.5 A desktop note type change is picked up without touching the working copy
-- [x] 6.6 preview.py on a copy of a real collection is sensible
+- [x] 6.3 401 without a token and MCP Inspector calls all seven tools — bb144a9
+- [x] 6.4 Claude Code gets daily_phrases and today_status — bb144a9
+- [x] 6.5 A desktop note type change is picked up without touching the working copy — bb144a9
+- [x] 6.6 preview.py on a copy of a real collection is sensible — bb144a9
