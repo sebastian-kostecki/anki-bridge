@@ -84,6 +84,9 @@ def create_server(
     ) -> list[dict]:
         """Phrases to practise today: {id, en, pl, why}.
 
+        why is "failed" (missed in the last 7 days), "fresh" (still young) or
+        "passive" (well known on the card, not yet used actively).
+
         Pass today's date. Put phrases already used on recent days in exclude,
         as their "en" values. "en" may be an expression or a whole sentence.
         """

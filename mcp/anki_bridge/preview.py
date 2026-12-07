@@ -11,6 +11,7 @@ import argparse
 import datetime as dt
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 # anki.collection must be imported before other anki modules.
@@ -36,12 +37,15 @@ def main(argv: list[str] | None = None) -> None:
     col = Collection(str(args.collection))
     try:
         pool = phrases.candidates(col, settings, args.date.isoformat())
-        failed = sum(p.why == phrases.WHY_FAILED for p in pool)
+        groups = Counter(p.why for p in pool)
         expressions = sum(phrases.is_expression(p.en) for p in pool)
         print(
-            f"candidates: {len(pool)} (failed: {failed}, "
-            f"fresh: {len(pool) - failed}, expressions: {expressions})"
+            f"candidates: {len(pool)} (failed: {groups[phrases.WHY_FAILED]}, "
+            f"fresh: {groups[phrases.WHY_FRESH]}, "
+            f"passive: {groups[phrases.WHY_PASSIVE]}, expressions: {expressions})"
         )
+        for name, count in phrases.skipped_by_note_type(col, settings).items():
+            print(f"skipped by note type: {count} x {name}")
         for item in phrases.daily_phrases(col, settings, args.date, args.n):
             print(f"  {item['en']}  |  {item['pl']}  |  {item['why']}")
         if args.week:

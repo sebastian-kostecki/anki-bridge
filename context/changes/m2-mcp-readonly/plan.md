@@ -368,15 +368,15 @@ Nothing is deployed yet, so the changed `search_notes` shape and `why` values br
 
 #### Automated
 
-- [x] 1.1 Reading, similarity and config tests pass
-- [x] 1.2 Full suite passes
+- [x] 1.1 Reading, similarity and config tests pass — 2b89929
+- [x] 1.2 Full suite passes — 2b89929
 
 ### Phase 2: daily_phrases
 
 #### Automated
 
-- [ ] 2.1 Phrase tests pass
-- [ ] 2.2 Full suite passes
+- [x] 2.1 Phrase tests pass
+- [x] 2.2 Full suite passes
 
 ### Phase 3: Statistics
 

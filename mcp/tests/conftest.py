@@ -64,8 +64,9 @@ class Deck:
         lapses: int = 0,
         front: str | None = None,
         back: str | None = None,
+        note_type: str = "Basic + Audio",
     ) -> int:
-        note = self.col.new_note(self.col.models.by_name("Basic + Audio"))
+        note = self.col.new_note(self.col.models.by_name(note_type))
         note["Front"] = front or f"{pl}<br><small style='color:#888'>Powiedz</small>"
         note["Back"] = back or f"<b>{en}</b><br><br><i>Example.</i><br><small>x</small>"
         return self._save(note, tags, deck, state, ivl, lapses)

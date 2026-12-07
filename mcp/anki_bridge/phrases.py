@@ -1,14 +1,16 @@
 """The daily_phrases rules.
 
-Candidates are phrase cards (any phrase tag) under the parent deck that are
-neither new nor suspended. Cards failed in the last 7 days come first, then
-cards with an interval under 21 days. At least 5 of 8 are multi-word
-expressions when enough candidates exist; whole sentences do not count.
+Candidates are notes of the basic note type with any phrase tag under the parent
+deck, neither new nor suspended. They fall into three groups, in priority order:
+failed in the last 7 days, fresh (interval under MATURE_IVL days) and passive
+(mature, without ACTIVE_TAG). PASSIVE_N places are kept for passive phrases. At
+least 5 of 8 are multi-word expressions when enough candidates exist; whole
+sentences do not count.
 
-"en" never contains commas: in a sentence they are dropped, elsewhere they
+"en" has no commas or semicolons: in a sentence they are dropped, elsewhere they
 separate variants and become " / ".
 
-The rules are always relative to today. The date only seeds the order within
+The groups are always relative to today. The date only seeds the order within
 each group, so one date gives one list for an unchanged collection.
 """
 
@@ -18,6 +20,7 @@ import datetime as dt
 import hashlib
 import math
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -26,10 +29,11 @@ from anki.collection import Collection, SearchNode
 
 from . import cards
 from .config import Settings
-from .errors import ValidationFailed
+from .errors import NotFound, ValidationFailed
 
-WHY_FAILED = "pomyłka w ostatnim tygodniu"
-WHY_FRESH = "świeża karta"
+WHY_FAILED = "failed"
+WHY_FRESH = "fresh"
+WHY_PASSIVE = "passive"
 MAX_PHRASES = 50
 
 
@@ -41,9 +45,10 @@ class Phrase:
     why: str
 
 
-def without_commas(phrase: str) -> str:
+def without_separators(phrase: str) -> str:
+    """Drop commas and semicolons in a sentence; between variants use " / "."""
     separator = " " if cards.is_sentence(phrase) else " / "
-    return re.sub(r"\s*,\s*", separator, phrase).strip(" /")
+    return re.sub(r"\s*[,;]\s*", separator, phrase).strip(" /")
 
 
 def is_expression(phrase: str) -> bool:
@@ -57,53 +62,88 @@ def is_expression(phrase: str) -> bool:
     return len(words) >= 2
 
 
-def _search(col: Collection, settings: Settings, extra: str) -> set[int]:
+def _tagged(col: Collection, settings: Settings, *terms) -> set[int]:
+    """Studied, not suspended notes with a phrase tag under the parent deck."""
     tags = col.group_searches(
         *(SearchNode(tag=tag) for tag in settings.phrase_tags), joiner="OR"
     )
     query = col.build_search_string(
-        SearchNode(deck=settings.parent_deck), tags, "-is:suspended", "-is:new", extra
+        SearchNode(deck=settings.parent_deck), tags, "-is:suspended", "-is:new", *terms
     )
     return set(col.find_notes(query))
 
 
+def _search(col: Collection, settings: Settings, extra: str) -> set[int]:
+    return _tagged(col, settings, SearchNode(note=settings.note_type), extra)
+
+
+def skipped_by_note_type(col: Collection, settings: Settings) -> dict[str, int]:
+    """How many notes only the note type keeps out, per note type name."""
+    basic = SearchNode(note=settings.note_type)
+    skipped = _tagged(col, settings) - _tagged(col, settings, basic)
+    names = (col.get_note(note_id).note_type()["name"] for note_id in skipped)
+    return dict(sorted(Counter(names).items()))
+
+
 def candidates(col: Collection, settings: Settings, seed: str) -> list[Phrase]:
-    """Every eligible phrase, failed ones first, each group in seeded order."""
+    """Every eligible phrase, group by group, each group in seeded order."""
     cards.parent_deck_id(col, settings)  # a missing deck is an error, not "no cards"
     if not settings.phrase_tags:
         raise ValidationFailed("PHRASE_TAGS is empty")
+    if col.models.by_name(settings.note_type) is None:
+        raise NotFound(f"note type {settings.note_type!r} does not exist")
 
     failed = _search(col, settings, "rated:7:1")
-    fresh = _search(col, settings, "prop:ivl<21") - failed
+    fresh = _search(col, settings, f"prop:ivl<{settings.mature_ivl}") - failed
+    passive = set()
+    if settings.passive_n:
+        active = col.build_search_string(SearchNode(tag=settings.active_tag))
+        mature = f"prop:ivl>={settings.mature_ivl} -({active})"
+        passive = _search(col, settings, mature) - failed - fresh
 
     def seeded(note_id: int) -> bytes:
         return hashlib.sha256(f"{seed}:{note_id}".encode()).digest()
 
     result = []
-    for group, why in ((failed, WHY_FAILED), (fresh, WHY_FRESH)):
+    groups = ((failed, WHY_FAILED), (fresh, WHY_FRESH), (passive, WHY_PASSIVE))
+    for group, why in groups:
         for note_id in sorted(group, key=seeded):
-            front, back = cards.front_and_back(col.get_note(note_id), settings)
-            en = without_commas(cards.english_phrase(back))
-            pl = cards.native_meaning(front)
+            read = cards.read_note(col.get_note(note_id), settings)
+            en, pl = without_separators(read["en"]), read["pl"]
             if en and pl:
                 result.append(Phrase(note_id, en, pl, why))
     return result
 
 
-def select(pool: Sequence[Phrase], n: int) -> list[Phrase]:
-    """Take n phrases in priority order, then enforce the share of expressions."""
-    chosen = list(range(min(n, len(pool))))
+def select(pool: Sequence[Phrase], n: int, *, passive_n: int) -> list[Phrase]:
+    """Choose n phrases from a pool in priority order.
+
+    Up to passive_n places go to passive phrases, the rest to the others; places
+    the others cannot fill go to more passive ones. Then expressions are swapped
+    in until they are 5 of 8, keeping the passive places.
+    """
+    passive = [i for i, p in enumerate(pool) if p.why == WHY_PASSIVE]
+    others = [i for i, p in enumerate(pool) if p.why != WHY_PASSIVE]
+    floor = min(passive_n, n, len(passive))
+    chosen = set(passive[:floor] + others[: n - floor])
+    chosen.update(passive[floor : floor + n - len(chosen)])
+
+    expressions = {i for i, p in enumerate(pool) if is_expression(p.en)}
     wanted = math.ceil(5 * n / 8)
-    missing = wanted - sum(is_expression(pool[i].en) for i in chosen)
-    if missing > 0:
-        reserve = [
-            i for i in range(len(chosen), len(pool)) if is_expression(pool[i].en)
+    for newcomer in sorted(expressions - chosen):
+        if len(chosen & expressions) >= wanted:
+            break
+        spare_passive = len(chosen.intersection(passive)) > floor
+        replaceable = [
+            i
+            for i in chosen - expressions
+            if pool[i].why != WHY_PASSIVE
+            or pool[newcomer].why == WHY_PASSIVE
+            or spare_passive
         ]
-        # Drop the lowest-priority sentences and single words first.
-        others = [i for i in reversed(chosen) if not is_expression(pool[i].en)]
-        for other, expression in list(zip(others, reserve))[:missing]:
-            chosen.remove(other)
-            chosen.append(expression)
+        if replaceable:
+            chosen.remove(max(replaceable))  # the lowest priority
+            chosen.add(newcomer)
     return [pool[i] for i in sorted(chosen)]
 
 
@@ -127,5 +167,5 @@ def daily_phrases(
 
     return [
         {"id": p.note_id, "en": p.en, "pl": p.pl, "why": p.why}
-        for p in select(pool, n)
+        for p in select(pool, n, passive_n=settings.passive_n)
     ]
