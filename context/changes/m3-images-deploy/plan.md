@@ -404,8 +404,8 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 
 #### Automated
 
-- [x] 4.1 Scripts pass shellcheck: `shellcheck scripts/*.sh`
-- [x] 4.2 Smoke test with the deploy refusals passes: `scripts/smoke.sh --build`
+- [x] 4.1 Scripts pass shellcheck: `shellcheck scripts/*.sh` — 14eefc9
+- [x] 4.2 Smoke test with the deploy refusals passes: `scripts/smoke.sh --build` — 14eefc9
 
 #### Manual
 
@@ -417,7 +417,7 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 
 #### Automated
 
-- [ ] 5.1 Workflow file is valid: `actionlint`
+- [x] 5.1 Workflow file is valid: `actionlint`
 - [ ] 5.2 Pull request run is green and pushes nothing
 - [ ] 5.3 Run after the merge to `main` is green
 - [ ] 5.4 Images pull anonymously from GHCR by the `main` SHA

@@ -26,6 +26,8 @@ scripts/deploy.sh <sha>           # deploys one commit on the server (repo files
 scripts/dump-collection.sh <dir>  # consistent copy of the sync server's data into <dir>; stops anki-sync for a few seconds
 ```
 
+CI (`.github/workflows/ci.yml`) runs the tests, a secret scan and the smoke test on every push and pull request; images are pushed to GHCR only from `main` and `v*` tags, and only the images the smoke test just passed.
+
 Copy `.env.example` to `.env` and `config.example.yaml` to `config.yaml` for local runs; both copies are git-ignored.
 
 ## Layout
