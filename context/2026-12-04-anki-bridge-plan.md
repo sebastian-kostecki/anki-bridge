@@ -100,7 +100,7 @@ Every MCP operation: take a process-wide lock → sync from `anki-sync` → do t
 - **Secrets only in `.env` on the server** and in the user's password manager; `.env.example` has placeholders.
 - **Secret scanning in CI** (gitleaks or GitHub secret scanning with push protection) and Dependabot for pip, Actions and Docker.
 - **License:** MIT.
-- **Config, not hardcoding:** host names, allowed GitHub logins, note type and field names, deck names and tag lists come from env or `config.yaml` with defaults.
+- **Config, not hardcoding:** host names, allowed GitHub ids, note type and field names, deck names and tag lists come from env or `config.yaml` with defaults.
 - **README for strangers:** what it does and why, architecture diagram, MCP tools, quick start with `docker-compose.dev.yml`, security model (OAuth allowlist, no delete, never a full upload), demo screenshots or GIF with synthetic data.
 
 ---

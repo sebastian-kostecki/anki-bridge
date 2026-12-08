@@ -7,6 +7,7 @@ settings, including all secrets, come from the environment only.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -97,7 +98,7 @@ class Settings:
     base_url: str = ""
     github_client_id: str = ""
     github_client_secret: str = field(default="", repr=False)
-    allowed_github_logins: tuple[str, ...] = ()
+    allowed_github_ids: tuple[str, ...] = ()
     allowed_redirect_uris: tuple[str, ...] = DEFAULT_REDIRECT_URIS
     time_zone: str = ""
 
@@ -105,6 +106,9 @@ class Settings:
 def _as_list(value) -> tuple[str, ...]:
     items = value.split(",") if isinstance(value, str) else value
     return tuple(str(item).strip() for item in items if str(item).strip())
+
+
+_GITHUB_ID = re.compile(r"[0-9]+")
 
 
 def _read_yaml(path: Path) -> dict:
@@ -131,6 +135,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         if key.upper() in env:
             values[key] = env[key.upper()]
 
+    # Logins can be renamed and registered again by someone else; ids cannot.
+    # Failing here beats silently ignoring the old variable.
+    if "ALLOWED_GITHUB_LOGINS" in env:
+        raise ValueError(
+            "ALLOWED_GITHUB_LOGINS was replaced by ALLOWED_GITHUB_IDS: set the "
+            "numeric GitHub user ids there instead"
+        )
+
     server_variables = {
         "sync_url": "SYNC_URL",
         "sync_user": "ANKI_SYNC_USER",
@@ -139,7 +151,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         "base_url": "MCP_BASE_URL",
         "github_client_id": "GITHUB_CLIENT_ID",
         "github_client_secret": "GITHUB_CLIENT_SECRET",
-        "allowed_github_logins": "ALLOWED_GITHUB_LOGINS",
+        "allowed_github_ids": "ALLOWED_GITHUB_IDS",
         "allowed_redirect_uris": "ALLOWED_REDIRECT_URIS",
         "time_zone": "TZ",
     }
@@ -147,9 +159,12 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         if variable in env:
             values[key] = env[variable]
 
-    for key in ("phrase_tags", "allowed_github_logins", "allowed_redirect_uris"):
+    for key in ("phrase_tags", "allowed_github_ids", "allowed_redirect_uris"):
         if key in values:
             values[key] = _as_list(values[key])
+    ids = values.get("allowed_github_ids", ())
+    if any(not _GITHUB_ID.fullmatch(item) for item in ids):
+        raise ValueError("ALLOWED_GITHUB_IDS must hold numeric GitHub user ids only")
     if "similarity_threshold" in values:
         values["similarity_threshold"] = float(values["similarity_threshold"])
     for key, minimum in _MINIMUMS.items():
@@ -174,7 +189,7 @@ def missing_server_settings(settings: Settings) -> list[str]:
         "MCP_BASE_URL": settings.base_url,
         "GITHUB_CLIENT_ID": settings.github_client_id,
         "GITHUB_CLIENT_SECRET": settings.github_client_secret,
-        "ALLOWED_GITHUB_LOGINS": settings.allowed_github_logins,
+        "ALLOWED_GITHUB_IDS": settings.allowed_github_ids,
         "TZ": settings.time_zone,
     }
     return [name for name, value in required.items() if not value]

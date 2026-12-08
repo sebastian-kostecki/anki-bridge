@@ -44,15 +44,46 @@ def test_secrets_are_not_in_the_repr():
 def test_missing_server_settings(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 
-    assert missing_server_settings(load_settings({"ALLOWED_GITHUB_LOGINS": " , "})) == [
+    assert missing_server_settings(load_settings({"ALLOWED_GITHUB_IDS": " , "})) == [
         "ANKI_SYNC_USER",
         "ANKI_SYNC_PASSWORD",
         "MCP_BASE_URL",
         "GITHUB_CLIENT_ID",
         "GITHUB_CLIENT_SECRET",
-        "ALLOWED_GITHUB_LOGINS",
+        "ALLOWED_GITHUB_IDS",
         "TZ",
     ]
+
+
+def test_github_ids_are_parsed_from_the_environment(tmp_path):
+    settings = load_settings({"ALLOWED_GITHUB_IDS": " 1234 , 5678,"})
+
+    assert settings.allowed_github_ids == ("1234", "5678")
+
+
+def test_github_ids_cannot_come_from_yaml(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("allowed_github_ids: [1234]\n")
+
+    with pytest.raises(ValueError, match="unknown settings"):
+        load_settings({"CONFIG_FILE": str(path)})
+
+
+@pytest.mark.parametrize("value", ["alice", "12a", "-1", "1.5", "1 2", "١٢"])
+def test_github_ids_must_be_digits_only(value):
+    with pytest.raises(ValueError, match="ALLOWED_GITHUB_IDS"):
+        load_settings({"ALLOWED_GITHUB_IDS": f"1234,{value}"})
+
+
+def test_the_replaced_login_variable_fails_loudly():
+    with pytest.raises(ValueError, match="replaced by ALLOWED_GITHUB_IDS"):
+        load_settings({"ALLOWED_GITHUB_LOGINS": "alice"})
+
+
+def test_an_empty_login_variable_is_ignored():
+    settings = load_settings({"ALLOWED_GITHUB_LOGINS": "", "ALLOWED_GITHUB_IDS": "1"})
+
+    assert settings.allowed_github_ids == ("1",)
 
 
 def test_phase_2_model_keys_have_defaults(monkeypatch, tmp_path):

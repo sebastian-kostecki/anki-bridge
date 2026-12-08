@@ -11,7 +11,7 @@ Self-hosted Anki sync server (`sync/`) plus an MCP server (`mcp/`) that lets Cla
 - MCP tools never touch note types, templates or deck options.
 - The `anki` version is pinned once, in `docker-compose.yml` (`x-anki-version`), for both images and the tests. Never pin it anywhere else.
 - Transport-agnostic core: logic lives in plain modules (`phrases`, `stats`, `similar`, `cards`, `collection`, ...); `server.py` is a thin MCP adapter. Results identify notes by Anki note id.
-- Config, not hardcoding: hosts, allowed GitHub logins, note type, field, deck and tag names come from env or `config.yaml`.
+- Config, not hardcoding: hosts, allowed GitHub ids, note type, field, deck and tag names come from env or `config.yaml`.
 - Never print, log or return secrets (sync password, OAuth secrets, ElevenLabs key).
 - Docs and comments in English. LF line endings (`.gitattributes`).
 

@@ -12,7 +12,7 @@ from fastmcp.server.auth.providers.github import GitHubProvider
 from key_value.aio.stores.memory import MemoryStore
 from starlette.testclient import TestClient
 
-from anki_bridge.auth import build_auth
+from anki_bridge.auth import AllowlistGitHubProvider, build_auth
 from anki_bridge.collection import WorkingCopy
 from anki_bridge.config import Settings
 from anki_bridge.server import create_server
@@ -20,6 +20,7 @@ from anki_bridge.server import create_server
 from conftest import SYNC_PASSWORD, SYNC_USER
 
 BASE_URL = "http://localhost:8000"
+ALLOWED_ID = "4242"
 HEADERS = {
     "Accept": "application/json, text/event-stream",
     "Content-Type": "application/json",
@@ -41,7 +42,7 @@ def make_server(tmp_path, url: str, password: str = SYNC_PASSWORD) -> FastMCP:
         base_url=BASE_URL,
         github_client_id="synthetic-client-id",
         github_client_secret="synthetic-client-secret",
-        allowed_github_logins=("Allowed-User",),
+        allowed_github_ids=(ALLOWED_ID,),
     )
     working = WorkingCopy(tmp_path / "copy", url, SYNC_USER, password)
     auth = build_auth(settings, client_storage=MemoryStore())
@@ -55,20 +56,20 @@ def http(server: FastMCP) -> TestClient:
 
 @pytest.fixture
 def github_says(monkeypatch):
-    """Pretend that the parent provider accepted the token for this login."""
+    """Pretend that the parent provider accepted a token with these claims."""
 
-    def set_login(login: str | None) -> None:
+    def set_claims(claims: dict) -> None:
         async def load_access_token(self, token):
             return AccessToken(
                 token=token,
                 client_id="1",
                 scopes=["read:user"],
-                claims={"login": login},
+                claims=claims,
             )
 
         monkeypatch.setattr(GitHubProvider, "load_access_token", load_access_token)
 
-    return set_login
+    return set_claims
 
 
 @pytest.mark.parametrize(
@@ -84,11 +85,20 @@ def test_requests_without_a_valid_token_get_401(tmp_path, authorization):
 
 
 @pytest.mark.parametrize(
-    ("login", "status"),
-    [("allowed-user", 200), ("someone-else", 401), (None, 401), ("", 401)],
+    ("claims", "status"),
+    [
+        ({"sub": ALLOWED_ID, "login": "whoever"}, 200),
+        ({"sub": "5555", "login": "whoever"}, 401),
+        # A renamed-and-reregistered login must not get in on its old id's name.
+        ({"sub": "5555", "login": "allowed-user"}, 401),
+        ({"login": "allowed-user"}, 401),
+        ({"sub": "", "login": "allowed-user"}, 401),
+        ({"sub": int(ALLOWED_ID), "login": "allowed-user"}, 401),
+        ({}, 401),
+    ],
 )
-def test_only_allowlisted_logins_get_in(tmp_path, github_says, login, status):
-    github_says(login)
+def test_only_allowlisted_github_ids_get_in(tmp_path, github_says, claims, status):
+    github_says(claims)
     headers = HEADERS | {"Authorization": "Bearer anything"}
     with http(make_server(tmp_path, "http://127.0.0.1:1/")) as client:
         response = client.post("/mcp", json=LIST_TOOLS, headers=headers)
@@ -99,6 +109,31 @@ def test_only_allowlisted_logins_get_in(tmp_path, github_says, login, status):
 def test_an_empty_allowlist_is_refused():
     with pytest.raises(ValueError):
         build_auth(Settings(base_url=BASE_URL, github_client_id="x"))
+
+
+def test_client_registrations_expire_after_30_days(tmp_path):
+    auth = build_auth(
+        Settings(
+            base_url=BASE_URL,
+            github_client_id="x",
+            allowed_github_ids=(ALLOWED_ID,),
+        ),
+        client_storage=MemoryStore(),
+    )
+
+    assert auth._client_registration_ttl_seconds == 30 * 24 * 3600
+
+
+def test_a_fastmcp_without_the_registration_ttl_attribute_is_refused(monkeypatch):
+    def init_without_ttl(self, **kwargs):
+        pass
+
+    monkeypatch.setattr(GitHubProvider, "__init__", init_without_ttl)
+
+    with pytest.raises(RuntimeError, match="client_registration_ttl_seconds"):
+        AllowlistGitHubProvider(
+            allowed_ids=(ALLOWED_ID,), client_id="x", client_secret="y", base_url=BASE_URL
+        )
 
 
 @pytest.mark.parametrize(
