@@ -364,8 +364,8 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 
 #### Automated
 
-- [x] 1.1 Full test suite passes: `scripts/test.sh`
-- [x] 1.2 No reference to `ALLOWED_GITHUB_LOGINS` is left outside the replacement error and its test
+- [x] 1.1 Full test suite passes: `scripts/test.sh` — b67d871
+- [x] 1.2 No reference to `ALLOWED_GITHUB_LOGINS` is left outside the replacement error and its test — b67d871
 
 #### Manual
 
@@ -376,10 +376,10 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 
 #### Automated
 
-- [ ] 2.1 Tests still pass through the refactored runner: `scripts/test.sh`
-- [ ] 2.2 Base plus override example is valid Compose
-- [ ] 2.3 Base plus dev overlay is valid Compose
-- [ ] 2.4 Scripts pass shellcheck: `shellcheck scripts/*.sh`
+- [x] 2.1 Tests still pass through the refactored runner: `scripts/test.sh`
+- [x] 2.2 Base plus override example is valid Compose
+- [x] 2.3 Base plus dev overlay is valid Compose
+- [x] 2.4 Scripts pass shellcheck: `shellcheck scripts/*.sh`
 
 #### Manual
 

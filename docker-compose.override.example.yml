@@ -1,0 +1,52 @@
+# Example deployment override for a reverse proxy (Traefik).
+#
+# Copy to docker-compose.override.yml (git-ignored) and replace every
+# placeholder: the proxy network name, the host names, the cert resolver.
+# Compose reads docker-compose.override.yml automatically with the base file:
+#   docker compose up -d --build
+#
+# Rules this file must keep:
+# - anki-sync needs no internet. Only the proxy may reach it, and only via the
+#   proxy network; the proxy must never join anki-internal.
+# - Do not publish ports here. The proxy reaches the services over the network.
+
+services:
+  anki-sync:
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+      traefik.http.routers.anki-sync.rule: Host(`anki.example.com`)
+      traefik.http.routers.anki-sync.entrypoints: websecure
+      traefik.http.routers.anki-sync.tls.certresolver: your-cert-resolver
+      traefik.http.services.anki-sync.loadbalancer.server.port: "8080"
+
+  anki-mcp:
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+
+      # Main MCP router.
+      traefik.http.routers.anki-mcp.rule: Host(`anki-mcp.example.com`)
+      traefik.http.routers.anki-mcp.entrypoints: websecure
+      traefik.http.routers.anki-mcp.tls.certresolver: your-cert-resolver
+      traefik.http.services.anki-mcp.loadbalancer.server.port: "8000"
+
+      # Dynamic client registration (/register) needs no authentication, so
+      # anyone can call it. This higher-priority router sends that path through
+      # a rate limit; all other paths on the host use the router above.
+      traefik.http.middlewares.anki-register-ratelimit.ratelimit.average: "1"
+      traefik.http.middlewares.anki-register-ratelimit.ratelimit.burst: "5"
+      traefik.http.routers.anki-mcp-register.rule: Host(`anki-mcp.example.com`) && PathPrefix(`/register`)
+      traefik.http.routers.anki-mcp-register.priority: "100"
+      traefik.http.routers.anki-mcp-register.entrypoints: websecure
+      traefik.http.routers.anki-mcp-register.tls.certresolver: your-cert-resolver
+      traefik.http.routers.anki-mcp-register.service: anki-mcp
+      traefik.http.routers.anki-mcp-register.middlewares: anki-register-ratelimit
+
+networks:
+  proxy:
+    external: true
