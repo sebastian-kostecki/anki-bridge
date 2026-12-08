@@ -120,7 +120,15 @@ docker compose exec -T anki-mcp python -c "$mcp_check"
 # deploy.sh refuses anything but a full commit SHA before it touches git or
 # Docker: these must exit 2 and leave HEAD where it was.
 head_before=$(git rev-parse HEAD)
-for deploy_args in "latest" "abc1234" ""; do
+# A full-length hex string of the other object format (40 characters in a
+# SHA-256 repository, 64 in a SHA-1 one) is not a commit SHA here either.
+if [ "$(git rev-parse --show-object-format)" = sha256 ]; then
+    other_length=40
+else
+    other_length=64
+fi
+wrong_length_sha=$(printf "%${other_length}s" "" | tr ' ' 'a')
+for deploy_args in "latest" "abc1234" "$wrong_length_sha" ""; do
     status=0
     if [ -n "$deploy_args" ]; then
         scripts/deploy.sh "$deploy_args" >/dev/null 2>&1 || status=$?
@@ -136,7 +144,7 @@ for deploy_args in "latest" "abc1234" ""; do
         exit 1
     fi
 done
-echo "deploy.sh refuses latest, a short SHA and no argument (exit 2, HEAD unchanged)"
+echo "deploy.sh refuses latest, a short SHA, a SHA of the wrong length and no argument (exit 2, HEAD unchanged)"
 
 dump="$work/dump"
 mkdir "$dump"

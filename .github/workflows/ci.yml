@@ -13,6 +13,13 @@ on:
 permissions:
   contents: read
 
+# This repository uses the SHA-256 object format. actions/checkout runs a plain
+# `git init`, which defaults to SHA-1 and then cannot fetch any commit
+# ("couldn't find remote ref", "mismatched algorithms"). Every git init in this
+# workflow must create a SHA-256 repository.
+env:
+  GIT_DEFAULT_HASH: sha256
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -21,11 +28,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      # On pull requests check out the PR head, not the merge ref: the runner
-      # cannot fetch the merge commit (GitHub returns "couldn't find remote ref").
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
       - uses: astral-sh/setup-uv@v6
       - run: scripts/test.sh
 
@@ -35,7 +38,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -48,8 +50,6 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
       - uses: astral-sh/setup-uv@v6
       - name: Shellcheck
         run: shellcheck scripts/*.sh

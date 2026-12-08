@@ -3,7 +3,9 @@
 # built from the same commit (IMAGE_TAG=<sha> in .env), then starts the stack
 # and waits for its healthchecks. A rollback is the same command with the
 # previous SHA. Never deploys "latest".
-# Usage: scripts/deploy.sh <40-character commit SHA on origin/main>
+# Usage: scripts/deploy.sh <full commit SHA on origin/main>
+# A full SHA is 64 hex characters in this repository (SHA-256 object format),
+# 40 in a SHA-1 clone; the length is read from the repository.
 # Needs .env in the repository root and no local changes to tracked files.
 # This script rewrites itself through git checkout. Everything runs inside
 # main(), which the last line calls, so bash has parsed the whole file before
@@ -15,8 +17,17 @@ set -eu
 
 # Prints the usage line on stderr and exits 2. Nothing has been touched yet.
 usage() {
-    echo "usage: scripts/deploy.sh <40-character commit SHA on origin/main>" >&2
+    echo "usage: scripts/deploy.sh <full commit SHA on origin/main>" >&2
     exit 2
+}
+
+# Prints the length of a full commit SHA in this repository: 64 for the
+# SHA-256 object format, 40 for SHA-1. Reads the repository, changes nothing.
+sha_length() {
+    case "$(git -C "$(dirname "$0")" rev-parse --show-object-format)" in
+        sha256) echo 64 ;;
+        *) echo 40 ;;
+    esac
 }
 
 # Replaces every IMAGE_TAG line in the .env file $1 with the value $2, or
@@ -40,11 +51,11 @@ main() {
         usage
     fi
     sha=$1
-    # Exactly 40 lowercase hex characters: no branch names, no short SHAs, no "latest".
+    # A full SHA in lowercase hex: no branch names, no short SHAs, no "latest".
     case "$sha" in
-        *[!0-9a-f]*) usage ;;
+        ''|*[!0-9a-f]*) usage ;;
     esac
-    if [ "${#sha}" -ne 40 ]; then
+    if [ "${#sha}" -ne "$(sha_length)" ]; then
         usage
     fi
 
