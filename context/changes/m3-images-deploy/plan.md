@@ -418,7 +418,7 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 #### Automated
 
 - [x] 5.1 Workflow file is valid: `actionlint`
-- [ ] 5.2 Pull request run is green and pushes nothing
+- [x] 5.2 Pull request run is green and pushes nothing — c08f1c5
 - [ ] 5.3 Run after the merge to `main` is green
 - [ ] 5.4 Images pull anonymously from GHCR by the `main` SHA
 
