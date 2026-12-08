@@ -1,10 +1,10 @@
 ---
 change_id: m3-images-deploy
 title: CI, GHCR images and deploy scripts for anki-bridge (phase 3)
-status: implemented
+status: archived
 created: 2026-12-08
 updated: 2026-12-08
-archived_at: null
+archived_at: 2026-12-08T11:14:44Z
 ---
 
 ## Notes
