@@ -120,7 +120,8 @@ def create_server(
         """What the collection holds for today.
 
         queue is what Anki would still show today, deck limits applied. done
-        means no learning or review cards are left; new cards do not count.
+        means no learning or review cards are left; new cards do not count. A due
+        card moved to a filtered deck outside the parent deck is only in overdue.
         overdue counts review cards due before today, new_waiting all new cards.
 
         last_review is the newest answer (UTC) that has been synced, or null.

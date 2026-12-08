@@ -170,15 +170,23 @@ def _key_phrase(back: _TextExtractor) -> tuple[str, str] | None:
     return None
 
 
+def _configured_field(note: Note, name: str) -> str:
+    if name not in note.keys():
+        raise NotFound(f"field {name!r} does not exist in the cloze note type")
+    return note[name]
+
+
 def read_note(note: Note, settings: Settings) -> dict:
     """What a note teaches: {en, pl}, plus wrong when it shows a mistake."""
     if note.note_type()["name"] == settings.cloze_note_type:
         audio = settings.field_audio_text
         sentence = _plain_line(note[audio]) if audio in note.keys() else ""
         if not sentence:
-            text = _CLOZE.sub(r"\1", note[settings.cloze_field_text])
+            text = _configured_field(note, settings.cloze_field_text)
+            text = _CLOZE.sub(r"\1", text)
             sentence = _plain_line(text)
-        return {"en": sentence, "pl": _plain_line(note[settings.cloze_field_hint])}
+        hint = _configured_field(note, settings.cloze_field_hint)
+        return {"en": sentence, "pl": _plain_line(hint)}
 
     front, back = front_and_back(note, settings)
     parsed = _extract(back)
@@ -266,6 +274,9 @@ def get_notes(col: Collection, ids: Sequence[int]) -> list[dict]:
     """Full fields (raw HTML), tags and card statistics."""
     if not 1 <= len(ids) <= MAX_NOTES:
         raise ValidationFailed(f"pass between 1 and {MAX_NOTES} note ids")
+    # SQLite integers: anything else cannot be looked up at all.
+    if not all(0 < note_id < 2**63 for note_id in ids):
+        raise ValidationFailed("a note id is a positive 64-bit integer")
 
     notes, missing = [], []
     for note_id in ids:

@@ -249,3 +249,16 @@ def test_today_starts_at_the_rollover_hour(col, deck, settings, rollover):
 def test_today_status_without_the_parent_deck(col, settings):
     with pytest.raises(NotFound):
         today_status(col, settings)
+
+
+@pytest.mark.parametrize(
+    "start, end",
+    [
+        (dt.date(1, 1, 1), dt.date(1, 1, 7)),
+        (dt.date(9999, 12, 25), dt.date(9999, 12, 31)),
+    ],
+)
+def test_week_stats_rejects_extreme_dates(col, deck, settings, start, end):
+    deck.add("look into")
+    with pytest.raises(ValidationFailed, match="dates"):
+        week_stats(col, settings, start, end)

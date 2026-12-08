@@ -5,13 +5,15 @@ DOWNLOAD into a working copy that holds nothing unsynced: a first start, a
 wiped volume, or a schema change made elsewhere. There is no code path that
 uploads a collection. A copy with unsynced changes, or a server whose
 collection is empty, needs a person: FullSyncRequired.
+
+Media is never synced: no tool reads or writes it, and a media sync from a copy
+that lost files would delete them on the server and then on every device.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
-import time
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -64,14 +66,11 @@ class WorkingCopy:
         endpoint: str,
         username: str,
         password: str,
-        *,
-        media_timeout: float = 600.0,
     ) -> None:
         self._path = Path(directory) / "collection.anki2"
         self._endpoint = endpoint.rstrip("/") + "/"
         self._username = username
         self._password = password
-        self._media_timeout = media_timeout
         self._lock = threading.Lock()
         self._auth: SyncAuth | None = None
 
@@ -120,12 +119,11 @@ class WorkingCopy:
                 )
             # Performs a normal sync itself and then reports NO_CHANGES.
             # FULL_* means that nothing was synced.
-            out = col.sync_collection(self._auth, sync_media=True)
+            out = col.sync_collection(self._auth, sync_media=False)
             if out.required == SyncOutput.NO_CHANGES:
-                self._wait_for_media(col)
                 return UP_TO_DATE
             if out.required in _DOWNLOADABLE and _nothing_unsynced(col):
-                self._full_download(col, out.server_media_usn)
+                self._full_download(col)
                 return DOWNLOADED
         except NetworkError as error:
             logger.warning("sync server unreachable: %s", error)
@@ -140,22 +138,13 @@ class WorkingCopy:
             raise SyncFailed(f"sync failed ({type(error).__name__})") from error
         raise FullSyncRequired(_FULL_SYNC_MESSAGE)
 
-    def _full_download(self, col: Collection, server_media_usn: int) -> None:
+    def _full_download(self, col: Collection) -> None:
         logger.info("nothing unsynced here: downloading the collection")
         col.close_for_full_sync()
         try:
+            # Without a server_usn the library leaves media alone.
             col.full_upload_or_download(
-                auth=self._auth, server_usn=server_media_usn, upload=False
+                auth=self._auth, server_usn=None, upload=False
             )
         finally:
             col.reopen(after_full_sync=True)
-        self._wait_for_media(col)
-
-    def _wait_for_media(self, col: Collection) -> None:
-        """Media sync runs in the background; its errors are raised here."""
-        deadline = time.monotonic() + self._media_timeout
-        while col.media_sync_status().active:
-            if time.monotonic() > deadline:
-                col.abort_media_sync()
-                raise SyncFailed("media sync timed out")
-            time.sleep(0.1)

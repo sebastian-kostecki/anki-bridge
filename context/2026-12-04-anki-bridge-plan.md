@@ -78,7 +78,7 @@ claude.ai connector ──► MCP_HOST_NAME ──► anki-mcp :8000
                          results returned to Claude
 ```
 
-Every MCP operation: take a process-wide lock → sync from `anki-sync` → do the work → sync back → release. One operation at a time.
+Every MCP operation: take a process-wide lock → sync from `anki-sync` → do the work → sync back → release. One operation at a time. Only the collection is synced, not media, until a tool needs media (phase 6).
 
 ---
 
@@ -131,7 +131,7 @@ The defaults match the author's collection; all of them are config values.
 
 One module turns a note into `en`, `pl` and `wrong`; `daily_phrases` and `week_stats` use it, and `add_cards` writes the same shapes.
 
-- Basic note type: if the back has a key phrase (`<small><b>key phrase</b> = meaning</small>`), `en` = the key phrase and `pl` = its meaning. Otherwise `en` = the first bold text of the back and `pl` = the first line of the front without the prompt line and without a bracketed hint. HTML is stripped in both.
+- Basic note type: if the back has a key phrase (`<small><b>key phrase</b> = meaning</small>`), `en` = the key phrase and `pl` = its meaning. Otherwise `en` = the first bold text of the back (without bold text, the first line of the back, leaving out struck-through, small and italic text) and `pl` = the first line of the front without the prompt line and without a bracketed hint. HTML is stripped in both.
 - Cloze note type: `en` = the audio text field (the full sentence), `pl` = the hint field. When the audio text field is empty, `en` = the cloze text field without the cloze markers. `find_similar` reads cloze notes the same way.
 - `wrong` = the struck-through text on the back, if there is any; otherwise the field is left out.
 - ElevenLabs file names: `el_` + first 16 hex chars of `sha1("{voice}|{model}|{speed}|{text}")` + `.mp3`, so recordings made by earlier tools are reused.
@@ -149,7 +149,7 @@ All tools sync first. All return JSON. Errors are explicit (`full_sync_required`
 | `daily_phrases` | `date`, `n` (default 8), `exclude` (optional) | `[{id, en, pl, why}]` | Rules below |
 | `week_stats` | `from`, `to` | `{reviews, per_day, avg, minutes, minutes_per_day, retention, retention_young, retention_mature, ratings:{again, hard, good, easy}, prev_week:{reviews, minutes, retention}, added, mature:{start, end}, by_deck:[{deck, reviews, retention}], by_note_type:[{note_type, reviews, retention}], hard:[{id, en, pl, wrong, lapses}], failed_this_week:[{id, en, pl, wrong}]}` | Rules below |
 | `today_status` | none until phase 6, then `days` (forecast length, default 7, ≤30) | `{date, queue:{new, learning, review}, overdue, done, studied:{reviews, new, minutes}, forecast:{<date>: due}, new_waiting, last_review}` | Read-only. Rules below |
-| `find_similar` | `text`, `native` (optional), `threshold` | `[{id, front, back, score}]` | rapidfuzz first; embeddings later if needed |
+| `find_similar` | `text`, `native` (optional), `threshold` | `[{id, front, back, score}]` | rapidfuzz first; embeddings later if needed. `text` and `native` take at most 500 characters |
 | `add_cards` | `deck`, `cards` (structured, see below), `record_audio` (default true) | `{added:[id], skipped:[{card, similar_to}]}` | Formats HTML per the collection model; skips duplicates |
 | `update_note` | `id`, `fields` (front, back, audio text only) | updated note | The audio file field changes only through `record_audio` |
 | `suspend` / `unsuspend` | `note_ids` | counts | All cards of the notes |
@@ -161,7 +161,7 @@ Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `matur
 
 ### `daily_phrases` rules
 
-1. Candidates are notes of the basic note type with any tag from `PHRASE_TAGS`, in `PARENT_DECK`, not suspended, not new. Cloze notes are never candidates: a gap in one word is not a phrase to use. A note whose `en` is a whole sentence is in no group either; the key phrase of a sentence card is not a sentence, so such a note stays.
+1. Candidates are notes of the basic note type with any tag from `PHRASE_TAGS`, in `PARENT_DECK`, not suspended, not new. Cloze notes are never candidates: a gap in one word is not a phrase to use. A note whose `en` is a whole sentence is in no group either; the key phrase of a sentence card is not a sentence, so such a note stays. A note with an empty `en` or `pl` is in no group.
 2. Three groups, in priority order:
    - failed: failed at least once in the last 7 days (`rated:7:1`), and the newest answer on any card of the note is not Again;
    - fresh: interval from `FRESH_MIN_IVL` to under `MATURE_IVL` days (7 to 20 with the defaults), not failed in the last 7 days;
@@ -179,7 +179,7 @@ Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `matur
 
 ### `week_stats` rules
 
-1. Scope: cards in `PARENT_DECK`. Days start at the collection's rollover hour; `from` and `to` are inclusive.
+1. Scope: cards in `PARENT_DECK`. Days start at the collection's rollover hour; `from` and `to` are inclusive, cover at most 366 days and lie between the years 2000 and 2999.
 2. `reviews`, `per_day`, `avg` (reviews divided by the days in the range), `ratings` (answers per button): every answer in the range. `minutes` and `minutes_per_day` (`{<date>: minutes}`): time spent answering, the sum of the answer times in the review log, rounded to whole minutes. `retention`: share of answers other than Again among answers to review cards. `retention_young` and `retention_mature`: the same, split by the interval the card had before the answer (under / at least `MATURE_IVL` days). Any retention is `null` when there were no answers to review cards. `prev_week`: `reviews`, `minutes` and `retention` for the same number of days just before `from`.
 3. `added`: notes created in the range.
 4. `mature`: not suspended notes with at least one mature card, counted at the start of `from` and at the end of `to`. A card's interval at a moment is the interval set by its last answer before it, from the review log, so a past range gives the same numbers later. The difference is how much of the vocabulary became long-term in the range.
@@ -195,7 +195,7 @@ What the collection says about today, for a morning check without the user prese
 1. Scope: cards in `PARENT_DECK`, not suspended and not buried (`last_review`, rule 8, is the exception). `date` is today's Anki day (it starts at the collection's rollover hour).
 2. `queue`: what Anki would show today for `PARENT_DECK`, after today's answers and with the deck limits applied (the scheduler's counts for the deck).
 3. `overdue`: review cards due before today.
-4. `done`: `true` when `queue.learning` and `queue.review` are 0. New cards do not count: how many to learn a day is the user's setting.
+4. `done`: `true` when `queue.learning` and `queue.review` are 0. New cards do not count: how many to learn a day is the user's setting. Limit: a due card moved to a filtered deck outside `PARENT_DECK` is not in `queue`, so `done` can be `true` while `overdue` counts it.
 5. `studied`: today's answers (`reviews`), the cards among them answered for the first time ever (`new`) and the time spent (`minutes`, as in `week_stats`).
 6. `forecast`: review cards due on each of the next `days` days after today (the `days` input arrives with this field), by the current schedule (no simulation of future answers).
 7. `new_waiting`: all new cards in scope, i.e. the backlog of cards added but not yet studied. With `queue.new` the caller can tell how many days it lasts at today's limit.
@@ -236,7 +236,7 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 ### Phase 2. MCP server, read-only, locally (1–2 evenings)
 
 - [x] `mcp/` package: FastMCP app, Streamable HTTP on `:8000`, `/health` endpoint.
-- [x] Collection wrapper: working copy in a volume, process-wide lock, sync before/after every operation through `anki-internal` (`http://anki-sync:8080/`). Use the sync API of the pinned `anki` version (`sync_login`, `sync_collection`, media sync); verify the exact calls against that version's pylib. On "full sync required": download again when the working copy holds nothing unsynced (see the global constraints), otherwise raise `full_sync_required` and do nothing else.
+- [x] Collection wrapper: working copy in a volume, process-wide lock, sync before/after every operation through `anki-internal` (`http://anki-sync:8080/`). Use the sync API of the pinned `anki` version (`sync_login`, `sync_collection` without media); verify the exact calls against that version's pylib. On "full sync required": download again when the working copy holds nothing unsynced (see the global constraints), otherwise raise `full_sync_required` and do nothing else.
 - [x] Config loader (env + `config.yaml`) for the collection model above.
 - [x] Tools: `search_notes`, `get_notes`, `week_stats`, `daily_phrases`, `today_status`, `find_similar`, `sync_now`; `week_stats` and `today_status` without the fields that come in phase 6.
 - [x] OAuth with the GitHub provider; allowlist from `ALLOWED_GITHUB_LOGINS`.
@@ -251,6 +251,7 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 - [ ] `scripts/deploy.sh <tag>`: set `IMAGE_TAG=<tag>` (a commit SHA) in `.env`, pull, `docker compose up -d`, wait for `/health`. Production runs a SHA, never `latest`; rolling back is deploying the previous SHA.
 - [ ] `scripts/dump-collection.sh`: consistent `sqlite3 .backup` of the collection and a copy of media from the `anki-sync` volume to a target directory given as an argument (never deletes and recreates the target). It comes here, not in phase 7, so a deployment can dump every night before phase 4 puts real data on the server.
 - [ ] Production compose: no published ports, `mem_limit`, `anki-sync` on `anki-internal` only plus the proxy network, `anki-mcp` on `anki-internal`, the proxy network and an outbound network. Reverse-proxy labels and network names come from `docker-compose.override.yml`, which is git-ignored; `docker-compose.override.example.yml` shows a Traefik example with placeholders.
+- [ ] Before the endpoint is public: the allowlist matches GitHub login names, which can be registered again after a rename (match the numeric user id, or document that the list follows renames); client registrations at `/register` need no authentication and never expire (set a lifetime, or rate-limit at the proxy).
 - [ ] Deployment to a real server follows the private deployment plan.
 
 **Done when:** CI is green, images are public on GHCR, the stack starts from the images with only `.env` and an override file, and a dump from `scripts/dump-collection.sh` opens in Anki.
@@ -279,6 +280,8 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 
 - [ ] `add_cards` with structured input (see "`add_cards` input"), `find_similar` and key-phrase duplicate check (skip and report duplicates), HTML formatting per the collection model, read back by the same "Reading cards" module.
 - [ ] `update_note`, `suspend`/`unsuspend`, `add_tags`/`remove_tags`.
+- [ ] Turn media sync on, with a guard first: a working copy whose media database lists files that are missing from the media folder must not sync media (it would delete them on the server and on every device). Test that case.
+- [ ] Decide whether read tools still sync back after the read: today a failed second sync loses an already read result.
 - [ ] `record_audio`: ElevenLabs with the file naming above; store mp3 through the collection's media API; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, model and speed in `.env`. `add_cards` records audio for new cards by default.
 - [ ] Fields deferred from phase 2: `week_stats` `minutes_per_day`, `mature` (at the start and end of the range, from the review log), `by_deck`, `by_note_type`; `today_status` `forecast` and `studied` (`studied.new` only for first answers).
 - [ ] Tests for formatting of every card variant of both note types (a card written by `add_cards` reads back to the same `en`, `pl` and `wrong`), duplicate skipping, the `record_audio` limit and `dry_run`, the deferred fields, and the absence of delete operations.

@@ -78,3 +78,9 @@ def test_semicolons_separate_alternatives(col, deck, settings):
     note_id = deck.add("make sure; ensure")
 
     assert ids(find_similar(col, settings, "ensure")) == [note_id]
+
+
+@pytest.mark.parametrize("text, native", [("a/" * 300, None), ("ok", "a/" * 300)])
+def test_overlong_input_is_rejected(col, settings, notes, text, native):
+    with pytest.raises(ValidationFailed, match="characters"):
+        find_similar(col, settings, text, native)

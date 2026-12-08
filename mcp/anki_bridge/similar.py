@@ -16,6 +16,8 @@ from .config import Settings
 from .errors import ValidationFailed
 
 MAX_MATCHES = 20
+# Every variant is compared with every note while the collection is locked.
+MAX_TEXT = 500
 
 
 def _variants(phrase: str, separators: str) -> list[str]:
@@ -52,6 +54,8 @@ def find_similar(
         threshold = settings.similarity_threshold
     if not 0 <= threshold <= 100:
         raise ValidationFailed("threshold must be between 0 and 100")
+    if len(text) > MAX_TEXT or len(native or "") > MAX_TEXT:
+        raise ValidationFailed(f"text and native take at most {MAX_TEXT} characters")
     wanted = _english(text)
     if not wanted:
         raise ValidationFailed("text is empty")

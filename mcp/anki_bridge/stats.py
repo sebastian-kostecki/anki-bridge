@@ -22,6 +22,8 @@ from .config import Settings
 from .errors import ValidationFailed
 
 MAX_DAYS = 366
+# Far wider than any review log, and safely inside what date arithmetic can do.
+MIN_YEAR, MAX_YEAR = 2000, 2999
 MAX_HARD = 10
 MAX_FAILED = 20
 _REVIEW = 1  # revlog.type of an answer to a review card
@@ -90,6 +92,8 @@ def _rollover(col: Collection) -> int:
 
 
 def week_stats(col: Collection, settings: Settings, start: dt.date, end: dt.date) -> dict:
+    if start.year < MIN_YEAR or end.year > MAX_YEAR:
+        raise ValidationFailed(f"dates must be between {MIN_YEAR} and {MAX_YEAR}")
     days = (end - start).days + 1
     if not 1 <= days <= MAX_DAYS:
         raise ValidationFailed(f"the range must cover 1 to {MAX_DAYS} days")

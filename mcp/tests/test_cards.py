@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 
 from anki_bridge.cards import (
@@ -191,3 +193,18 @@ def test_read_note_cloze(col, deck, settings, audio, expected):
         "en": expected,
         "pl": "zależę od ciebie",
     }
+
+
+@pytest.mark.parametrize("note_id", [0, -1, 2**63])
+def test_get_notes_rejects_impossible_ids(col, note_id):
+    with pytest.raises(ValidationFailed, match="note id"):
+        get_notes(col, [note_id])
+
+
+@pytest.mark.parametrize("key", ["cloze_field_text", "cloze_field_hint"])
+def test_a_misconfigured_cloze_field_is_named(col, deck, settings, key):
+    note_id = deck.add_cloze("I am {{c1::here}}.")
+    wrong = dataclasses.replace(settings, **{key: "Missing"})
+
+    with pytest.raises(NotFound, match="Missing"):
+        read_note(col.get_note(note_id), wrong)

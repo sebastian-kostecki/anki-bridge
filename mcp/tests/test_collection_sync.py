@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -41,6 +43,17 @@ class Desktop:
         while self.col.media_sync_status().active:
             pass
 
+    def sync_down(self) -> None:
+        """First sync of another device: download everything, media included."""
+        out = self.col.sync_collection(self.auth, sync_media=False)
+        self.col.close_for_full_sync()
+        self.col.full_upload_or_download(
+            auth=self.auth, server_usn=out.server_media_usn, upload=False
+        )
+        self.col.reopen(after_full_sync=True)
+        while self.col.media_sync_status().active:
+            time.sleep(0.05)
+
     def change_schema(self) -> None:
         notetype = self.col.models.by_name("Basic")
         self.col.models.add_field(notetype, self.col.models.new_field("Extra"))
@@ -48,7 +61,7 @@ class Desktop:
 
 
 def copy_of(directory: Path, url: str, password: str = SYNC_PASSWORD) -> WorkingCopy:
-    return WorkingCopy(directory, url, SYNC_USER, password, media_timeout=30)
+    return WorkingCopy(directory, url, SYNC_USER, password)
 
 
 def fronts(directory: Path) -> list[str]:
@@ -69,7 +82,7 @@ def desktop(tmp_path, sync_server):
     desktop.col.close()
 
 
-def test_first_start_downloads_collection_and_media(tmp_path, sync_server, desktop):
+def test_first_start_downloads_the_collection(tmp_path, sync_server, desktop):
     working = copy_of(tmp_path / "copy", sync_server)
 
     assert working.sync_now() == {
@@ -78,8 +91,32 @@ def test_first_start_downloads_collection_and_media(tmp_path, sync_server, deskt
         "notes": 1,
         "cards": 1,
     }
-    assert (tmp_path / "copy" / "collection.media" / "sound.mp3").is_file()
     assert working.sync_now()["action"] == UP_TO_DATE
+
+
+def test_media_is_left_alone(tmp_path, sync_server, desktop):
+    """A copy that lost media files must not delete them from the server."""
+    directory = tmp_path / "copy"
+    working = copy_of(directory, sync_server)
+    working.sync_now()
+    media = directory / "collection.media"
+    assert not (media / "sound.mp3").exists()
+
+    # A copy whose media was synced before and whose folder is then lost.
+    col = Collection(str(directory / "collection.anki2"))
+    col.sync_media(col.sync_login(SYNC_USER, SYNC_PASSWORD, sync_server))
+    while col.media_sync_status().active:
+        time.sleep(0.05)
+    col.close()
+    assert (media / "sound.mp3").is_file()
+    shutil.rmtree(media)
+
+    working.sync_now()
+
+    other = Desktop(tmp_path / "other", sync_server)
+    other.sync_down()
+    assert (tmp_path / "other" / "collection.media" / "sound.mp3").is_file()
+    other.col.close()
 
 
 def test_changes_arrive_through_normal_sync(tmp_path, sync_server, desktop):
