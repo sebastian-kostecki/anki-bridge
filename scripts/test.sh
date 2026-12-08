@@ -3,11 +3,11 @@
 # Arguments are passed to pytest.
 set -eu
 
-root=$(cd "$(dirname "$0")/.." && pwd)
-version=$(sed -n 's/^x-anki-version: &anki-version "\(.*\)"$/\1/p' "$root/docker-compose.yml")
-[ -n "$version" ] || { echo "no x-anki-version in docker-compose.yml" >&2; exit 1; }
+cd "$(dirname "$0")"
+# lib.sh sits next to this script; shellcheck runs without -x here.
+# shellcheck disable=SC1091
+. ./lib.sh
 
-cd "$root/mcp"
-uv venv --quiet --allow-existing --python 3.13 .venv
-uv pip install --quiet --python .venv "anki==$version" -e ".[test]"
+cd "$(repo_root)/mcp"
+ensure_venv
 exec .venv/bin/python -m pytest "$@"

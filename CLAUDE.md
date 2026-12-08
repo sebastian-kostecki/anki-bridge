@@ -11,7 +11,7 @@ Self-hosted Anki sync server (`sync/`) plus an MCP server (`mcp/`) that lets Cla
 - MCP tools never touch note types, templates or deck options.
 - The `anki` version is pinned once, in `docker-compose.yml` (`x-anki-version`), for both images and the tests. Never pin it anywhere else.
 - Transport-agnostic core: logic lives in plain modules (`phrases`, `stats`, `similar`, `cards`, `collection`, ...); `server.py` is a thin MCP adapter. Results identify notes by Anki note id.
-- Config, not hardcoding: hosts, allowed GitHub logins, note type, field, deck and tag names come from env or `config.yaml`.
+- Config, not hardcoding: hosts, allowed GitHub ids, note type, field, deck and tag names come from env or `config.yaml`.
 - Never print, log or return secrets (sync password, OAuth secrets, ElevenLabs key).
 - Docs and comments in English. LF line endings (`.gitattributes`).
 
@@ -21,7 +21,12 @@ Self-hosted Anki sync server (`sync/`) plus an MCP server (`mcp/`) that lets Cla
 scripts/test.sh [pytest args]     # tests with the pinned anki version; needs uv
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build   # local stack
 scripts/hash-password.py          # prints the SYNC_USER1 line for .env (password from a prompt)
+scripts/smoke.sh [--build]        # starts the production compose from its images and checks it (needs Docker)
+scripts/deploy.sh <sha>           # deploys one commit on the server (repo files + images from that SHA); rollback = the previous SHA
+scripts/dump-collection.sh <dir>  # consistent copy of the sync server's data into <dir>; stops anki-sync for a few seconds
 ```
+
+CI (`.github/workflows/ci.yml`) runs the tests, a secret scan and the smoke test on every push and pull request; images are pushed to GHCR only from `main` and `v*` tags, and only the images the smoke test just passed.
 
 Copy `.env.example` to `.env` and `config.example.yaml` to `config.yaml` for local runs; both copies are git-ignored.
 

@@ -1,0 +1,32 @@
+# Weekly updates. The anki version is pinned on purpose in docker-compose.yml
+# (x-anki-version) and must match the desktop client, so it is not updated here.
+# A Python upgrade is a deliberate change: the anki wheels must support it.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /mcp
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: anki
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /sync
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: docker
+    directory: /mcp
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

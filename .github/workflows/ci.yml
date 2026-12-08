@@ -1,0 +1,121 @@
+name: CI
+
+# Tests, secret scan and the stack smoke test run on every push and pull
+# request. Images are pushed to GHCR only from main and v* tags, and only the
+# images that the smoke test has just passed on.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# This repository uses the SHA-256 object format. actions/checkout runs a plain
+# `git init`, which defaults to SHA-1 and then cannot fetch any commit
+# ("couldn't find remote ref", "mismatched algorithms"). Every git init in this
+# workflow must create a SHA-256 repository.
+env:
+  GIT_DEFAULT_HASH: sha256
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: scripts/test.sh
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  images:
+    needs: [test, secrets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Shellcheck
+        run: shellcheck scripts/*.sh
+      - name: Read the pinned anki version
+        id: version
+        run: echo "anki=$(. scripts/lib.sh && anki_version)" >> "$GITHUB_OUTPUT"
+      - name: Lowercase owner for the image path
+        id: owner
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the sync image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./sync
+          build-args: |
+            ANKI_VERSION=${{ steps.version.outputs.anki }}
+          tags: ghcr.io/${{ steps.owner.outputs.owner }}/anki-bridge-sync:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          load: true
+          push: false
+      - name: Build the mcp image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./mcp
+          build-args: |
+            ANKI_VERSION=${{ steps.version.outputs.anki }}
+          tags: ghcr.io/${{ steps.owner.outputs.owner }}/anki-bridge-mcp:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          load: true
+          push: false
+      - name: Smoke test the stack from these images
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+          GHCR_OWNER: ${{ steps.owner.outputs.owner }}
+        run: scripts/smoke.sh
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the smoke-tested images
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          OWNER: ${{ steps.owner.outputs.owner }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -eu
+          if [ "$REF" = refs/heads/main ]; then
+            extra=latest
+          else
+            extra="$REF_NAME"
+          fi
+          for name in anki-bridge-sync anki-bridge-mcp; do
+            base="ghcr.io/$OWNER/$name"
+            docker tag "$base:$GITHUB_SHA" "$base:$extra"
+            docker push "$base:$GITHUB_SHA"
+            docker push "$base:$extra"
+          done

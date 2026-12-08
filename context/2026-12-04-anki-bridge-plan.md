@@ -1,7 +1,7 @@
 # anki-bridge: self-hosted Anki sync + MCP server for Claude
 
 **Date:** 2026-12-04
-**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`)
+**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/changes/m3-images-deploy/`); deployment to a real server pending
 **Where this file lives:** `context/2026-12-04-anki-bridge-plan.md` (public repo); each phase is worked as a change in `context/changes/<change-id>/`
 
 > **For agentic workers:** work phase by phase, in order. Each phase ends with acceptance criteria; do not start the next phase until they pass. Steps use checkbox (`- [ ]`) syntax for tracking. Docs and comments in English.
@@ -48,7 +48,7 @@ Make an Anki collection available to Claude **without Anki running on a desktop 
 | Sync backend | Anki's built-in sync server (`python -m anki.syncserver`) instead of AnkiWeb | Data on own server; AnkiWeb has no official API |
 | Anki engine in the service | Python package `anki` (same engine as desktop) | Only maintained way to read/write a collection without the GUI |
 | MCP framework | FastMCP (Python), Streamable HTTP transport | Remote MCP for a claude.ai custom connector; built-in OAuth providers |
-| MCP auth | OAuth via GitHub, allowlist of GitHub logins from env | Claude connectors cannot pass interactive SSO gateways; no open endpoint, ever |
+| MCP auth | OAuth via GitHub, allowlist of numeric GitHub user ids from env | Claude connectors cannot pass interactive SSO gateways; no open endpoint, ever |
 | Sync auth | `SYNC_USER1=user:password` with `PASSWORDS_HASHED=1` | Anki clients only support the sync server's own login |
 | Reverse proxy | Any HTTPS reverse proxy; the production compose ships Traefik labels behind an override file | Deployment-specific details stay outside the repo |
 | Images | Built in GitHub Actions, pushed to GHCR (public); the server only pulls | Small servers should not build images |
@@ -100,7 +100,7 @@ Every MCP operation: take a process-wide lock → sync from `anki-sync` → do t
 - **Secrets only in `.env` on the server** and in the user's password manager; `.env.example` has placeholders.
 - **Secret scanning in CI** (gitleaks or GitHub secret scanning with push protection) and Dependabot for pip, Actions and Docker.
 - **License:** MIT.
-- **Config, not hardcoding:** host names, allowed GitHub logins, note type and field names, deck names and tag lists come from env or `config.yaml` with defaults.
+- **Config, not hardcoding:** host names, allowed GitHub ids, note type and field names, deck names and tag lists come from env or `config.yaml` with defaults.
 - **README for strangers:** what it does and why, architecture diagram, MCP tools, quick start with `docker-compose.dev.yml`, security model (OAuth allowlist, no delete, never a full upload), demo screenshots or GIF with synthetic data.
 
 ---
@@ -247,11 +247,11 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 
 ### Phase 3. Images and production compose (1 evening)
 
-- [ ] GitHub Actions: tests, then build both images on push to `main` and on tags, push to GHCR with `latest` and the commit SHA.
-- [ ] `scripts/deploy.sh <tag>`: set `IMAGE_TAG=<tag>` (a commit SHA) in `.env`, pull, `docker compose up -d`, wait for `/health`. Production runs a SHA, never `latest`; rolling back is deploying the previous SHA.
-- [ ] `scripts/dump-collection.sh`: consistent `sqlite3 .backup` of the collection and a copy of media from the `anki-sync` volume to a target directory given as an argument (never deletes and recreates the target). It comes here, not in phase 7, so a deployment can dump every night before phase 4 puts real data on the server.
-- [ ] Production compose: no published ports, `mem_limit`, `anki-sync` on `anki-internal` only plus the proxy network, `anki-mcp` on `anki-internal`, the proxy network and an outbound network. Reverse-proxy labels and network names come from `docker-compose.override.yml`, which is git-ignored; `docker-compose.override.example.yml` shows a Traefik example with placeholders.
-- [ ] Before the endpoint is public: the allowlist matches GitHub login names, which can be registered again after a rename (match the numeric user id, or document that the list follows renames); client registrations at `/register` need no authentication and never expire (set a lifetime, or rate-limit at the proxy).
+- [x] GitHub Actions: tests, then build both images on push to `main` and on tags, push to GHCR with `latest` and the commit SHA.
+- [x] `scripts/deploy.sh <tag>`: set `IMAGE_TAG=<tag>` (a commit SHA) in `.env`, pull, `docker compose up -d`, wait for `/health`. Production runs a SHA, never `latest`; rolling back is deploying the previous SHA.
+- [x] `scripts/dump-collection.sh`: consistent `sqlite3 .backup` of the collection and a copy of media from the `anki-sync` volume to a target directory given as an argument (never deletes and recreates the target). It comes here, not in phase 7, so a deployment can dump every night before phase 4 puts real data on the server.
+- [x] Production compose: no published ports, `mem_limit`, `anki-sync` on `anki-internal` only plus the proxy network, `anki-mcp` on `anki-internal`, the proxy network and an outbound network. Reverse-proxy labels and network names come from `docker-compose.override.yml`, which is git-ignored; `docker-compose.override.example.yml` shows a Traefik example with placeholders.
+- [x] Before the endpoint is public: the allowlist matches numeric GitHub user ids (`ALLOWED_GITHUB_IDS`) instead of logins, because a login can be registered again after a rename; client registrations at `/register` expire 30 days after registration (`CLIENT_REGISTRATION_TTL_SECONDS`), and the reverse proxy rate-limits `/register` (`docker-compose.override.example.yml`), since registration needs no authentication.
 - [ ] Deployment to a real server follows the private deployment plan.
 
 **Done when:** CI is green, images are public on GHCR, the stack starts from the images with only `.env` and an override file, and a dump from `scripts/dump-collection.sh` opens in Anki.
