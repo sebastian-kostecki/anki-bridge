@@ -392,8 +392,8 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 
 - [ ] 3.1 Smoke test passes from a clean state: `scripts/smoke.sh --build`
 - [x] 3.1 Smoke test passes from a clean state: `scripts/smoke.sh --build`
-- [x] 3.2 Scripts pass shellcheck: `shellcheck scripts/*.sh`
-- [x] 3.3 Test suite still passes: `scripts/test.sh`
+- [x] 3.2 Scripts pass shellcheck: `shellcheck scripts/*.sh` — 47fb675
+- [x] 3.3 Test suite still passes: `scripts/test.sh` — 47fb675
 
 #### Manual
 
@@ -404,8 +404,8 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 
 #### Automated
 
-- [ ] 4.1 Scripts pass shellcheck: `shellcheck scripts/*.sh`
-- [ ] 4.2 Smoke test with the deploy refusals passes: `scripts/smoke.sh --build`
+- [x] 4.1 Scripts pass shellcheck: `shellcheck scripts/*.sh`
+- [x] 4.2 Smoke test with the deploy refusals passes: `scripts/smoke.sh --build`
 
 #### Manual
 

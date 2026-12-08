@@ -22,6 +22,7 @@ scripts/test.sh [pytest args]     # tests with the pinned anki version; needs uv
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build   # local stack
 scripts/hash-password.py          # prints the SYNC_USER1 line for .env (password from a prompt)
 scripts/smoke.sh [--build]        # starts the production compose from its images and checks it (needs Docker)
+scripts/deploy.sh <sha>           # deploys one commit on the server (repo files + images from that SHA); rollback = the previous SHA
 scripts/dump-collection.sh <dir>  # consistent copy of the sync server's data into <dir>; stops anki-sync for a few seconds
 ```
 

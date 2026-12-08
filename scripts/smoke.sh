@@ -117,6 +117,27 @@ print("anki-mcp: /health 200, POST /mcp without a token 401")
 '
 docker compose exec -T anki-mcp python -c "$mcp_check"
 
+# deploy.sh refuses anything but a full commit SHA before it touches git or
+# Docker: these must exit 2 and leave HEAD where it was.
+head_before=$(git rev-parse HEAD)
+for deploy_args in "latest" "abc1234" ""; do
+    status=0
+    if [ -n "$deploy_args" ]; then
+        scripts/deploy.sh "$deploy_args" >/dev/null 2>&1 || status=$?
+    else
+        scripts/deploy.sh >/dev/null 2>&1 || status=$?
+    fi
+    if [ "$status" -ne 2 ]; then
+        echo "deploy.sh refusal: exit $status for '${deploy_args:-no argument}', expected 2" >&2
+        exit 1
+    fi
+    if [ "$(git rev-parse HEAD)" != "$head_before" ]; then
+        echo "deploy.sh refusal changed HEAD for '${deploy_args:-no argument}'" >&2
+        exit 1
+    fi
+done
+echo "deploy.sh refuses latest, a short SHA and no argument (exit 2, HEAD unchanged)"
+
 dump="$work/dump"
 mkdir "$dump"
 scripts/dump-collection.sh "$dump"
