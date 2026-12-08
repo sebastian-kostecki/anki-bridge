@@ -376,10 +376,10 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 
 #### Automated
 
-- [x] 2.1 Tests still pass through the refactored runner: `scripts/test.sh`
-- [x] 2.2 Base plus override example is valid Compose
-- [x] 2.3 Base plus dev overlay is valid Compose
-- [x] 2.4 Scripts pass shellcheck: `shellcheck scripts/*.sh`
+- [x] 2.1 Tests still pass through the refactored runner: `scripts/test.sh` — b418035
+- [x] 2.2 Base plus override example is valid Compose — b418035
+- [x] 2.3 Base plus dev overlay is valid Compose — b418035
+- [x] 2.4 Scripts pass shellcheck: `shellcheck scripts/*.sh` — b418035
 
 #### Manual
 
@@ -391,8 +391,9 @@ Nothing is deployed yet. Local `.env` files must replace `ALLOWED_GITHUB_LOGINS`
 #### Automated
 
 - [ ] 3.1 Smoke test passes from a clean state: `scripts/smoke.sh --build`
-- [ ] 3.2 Scripts pass shellcheck: `shellcheck scripts/*.sh`
-- [ ] 3.3 Test suite still passes: `scripts/test.sh`
+- [x] 3.1 Smoke test passes from a clean state: `scripts/smoke.sh --build`
+- [x] 3.2 Scripts pass shellcheck: `shellcheck scripts/*.sh`
+- [x] 3.3 Test suite still passes: `scripts/test.sh`
 
 #### Manual
 

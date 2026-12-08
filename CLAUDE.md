@@ -21,6 +21,8 @@ Self-hosted Anki sync server (`sync/`) plus an MCP server (`mcp/`) that lets Cla
 scripts/test.sh [pytest args]     # tests with the pinned anki version; needs uv
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build   # local stack
 scripts/hash-password.py          # prints the SYNC_USER1 line for .env (password from a prompt)
+scripts/smoke.sh [--build]        # starts the production compose from its images and checks it (needs Docker)
+scripts/dump-collection.sh <dir>  # consistent copy of the sync server's data into <dir>; stops anki-sync for a few seconds
 ```
 
 Copy `.env.example` to `.env` and `config.example.yaml` to `config.yaml` for local runs; both copies are git-ignored.
