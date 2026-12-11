@@ -469,8 +469,8 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [x] 4.1 All tests pass: `scripts/test.sh`
-- [x] 4.2 Stats tests: `scripts/test.sh tests/test_stats.py`
+- [x] 4.1 All tests pass: `scripts/test.sh` — a81d66d
+- [x] 4.2 Stats tests: `scripts/test.sh tests/test_stats.py` — a81d66d
 
 #### Manual
 
@@ -481,7 +481,7 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 #### Automated
 
 - [ ] 5.1 CI is green on the pull request and on `main` after the merge
-- [ ] 5.2 All tests pass: `scripts/test.sh`
+- [x] 5.2 All tests pass: `scripts/test.sh`
 
 #### Manual
 

@@ -1,7 +1,7 @@
 # anki-bridge: self-hosted Anki sync + MCP server for Claude
 
 **Date:** 2026-12-04
-**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/changes/m3-images-deploy/`); deployment to a real server pending
+**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/archive/2026-12-08-m3-images-deploy/`), phase 6 implemented and tested on branch `m5-write-tools-audio` (2026-12-11, `context/changes/m5-write-tools-audio/`): not deployed, manual checks pending
 **Where this file lives:** `context/2026-12-04-anki-bridge-plan.md` (public repo); each phase is worked as a change in `context/changes/<change-id>/`
 
 > **For agentic workers:** work phase by phase, in order. Each phase ends with acceptance criteria; do not start the next phase until they pass. Steps use checkbox (`- [ ]`) syntax for tracking. Docs and comments in English.
@@ -78,7 +78,9 @@ claude.ai connector ──► MCP_HOST_NAME ──► anki-mcp :8000
                          results returned to Claude
 ```
 
-Every MCP operation: take a process-wide lock → sync from `anki-sync` → do the work → sync back → release. One operation at a time. Only the collection is synced, not media, until a tool needs media (phase 6).
+Every MCP operation: take the lock → sync from `anki-sync` → do the work → sync back, only if something changed → release. One operation at a time; the lock is a thread lock plus a file lock in the data directory, so it also holds against a second process on the same volume, and a call that cannot get it in 60 s fails with `busy`. A read that changed nothing does not sync back, so it cannot fail after it succeeded. A failed operation syncs nothing back.
+
+Media is synced only by the calls that write it (`add_cards` with `record_audio`, `record_audio` without `dry_run`) and by `sync_now`, and only after a one-off first download has finished on the working copy. Read tools and startup never sync media (see "Audio and media").
 
 ---
 
@@ -113,10 +115,11 @@ The defaults match the author's collection; all of them are config values.
 - Note type `Basic + Audio`, fields: `Front` (native language + hint), `Back` (English + note), `Audio` (plain English text for TTS/ElevenLabs), `Nagranie` (`[sound:el_<hash>.mp3]`, empty until recorded). Configured as `FIELD_FRONT`, `FIELD_BACK`, `FIELD_AUDIO_TEXT`, `FIELD_AUDIO_FILE`.
 - Cloze note type `Luka + Audio` for a mistake in one small word (a preposition, an article, a verb ending), fields: `Tekst` (the sentence with the word as `{{c1::word}}`), `Podpowiedz` (short native-language meaning), `Audio`, `Nagranie` (the same audio fields as above). Configured as `CLOZE_NOTE_TYPE`, `CLOZE_FIELD_TEXT`, `CLOZE_FIELD_HINT`.
 - Front HTML: `<native sentence or meaning><br><small style='color:#888'>{FRONT_PROMPT}</small>`, optionally followed by a hint on a new line in brackets, small and grey, e.g. `<br><span style='color:#888;font-size:0.7em'>(użyj: make sure)</span>`.
-- Back HTML, one of four variants:
+- Back HTML, one of five variants:
   - word: `<b>english phrase</b><br><br><i>example sentence</i>`, optionally `<br><small>note</small>`;
   - sentence with a key phrase: `<b>English sentence.</b><br><br><small><b>key phrase</b> = native meaning</small>`;
-  - mistake: `<b>Correct sentence.</b><br><br><span style='color:#a33'>{WRONG_LABEL} <s>wrong sentence</s></span><br><small>short rule</small>`;
+  - sentence with a key phrase and a note: `<b>English sentence.</b><br><br><small><b>key phrase</b> = native meaning</small><br><small>note</small>`;
+  - mistake: `<b>Correct sentence.</b><br><br><span style='color:#a33'>{WRONG_LABEL} <s>wrong sentence</s></span>`, optionally `<br><small>short rule</small>`;
   - sentence with a note: `<b>English sentence.</b><br><br><small>note</small>` (e.g. the learner's own version, or the word it replaces).
 - Defaults: `FRONT_PROMPT=Powiedz po angielsku`, `WRONG_LABEL=Nie:`.
 - Phrase tags (used by `daily_phrases`): `PHRASE_TAGS=slowa,slowo,zwrot,zwroty,fraza,lacznik,zamiennik,brakowalo,naturalniej,kolokacja`.
@@ -140,7 +143,7 @@ One module turns a note into `en`, `pl` and `wrong`; `daily_phrases` and `week_s
 
 ## MCP tools (contracts)
 
-All tools sync first. All return JSON. Errors are explicit (`full_sync_required`, `sync_failed`, `not_found`, `validation_error`).
+All tools sync first. All return JSON. Errors are explicit (`full_sync_required`, `sync_failed`, `busy`, `not_found`, `validation_error`). `busy`: another operation still held the collection when the lock timeout passed; nothing was done.
 
 | Tool | Input | Output | Notes |
 |------|-------|--------|-------|
@@ -150,14 +153,22 @@ All tools sync first. All return JSON. Errors are explicit (`full_sync_required`
 | `week_stats` | `from`, `to` | `{reviews, per_day, avg, minutes, minutes_per_day, retention, retention_young, retention_mature, ratings:{again, hard, good, easy}, prev_week:{reviews, minutes, retention}, added, mature:{start, end}, by_deck:[{deck, reviews, retention}], by_note_type:[{note_type, reviews, retention}], hard:[{id, en, pl, wrong, lapses}], failed_this_week:[{id, en, pl, wrong}]}` | Rules below |
 | `today_status` | none until phase 6, then `days` (forecast length, default 7, ≤30) | `{date, queue:{new, learning, review}, overdue, done, studied:{reviews, new, minutes}, forecast:{<date>: due}, new_waiting, last_review}` | Read-only. Rules below |
 | `find_similar` | `text`, `native` (optional), `threshold` | `[{id, front, back, score}]` | rapidfuzz first; embeddings later if needed. `text` and `native` take at most 500 characters |
-| `add_cards` | `deck`, `cards` (structured, see below), `record_audio` (default true) | `{added:[id], skipped:[{card, similar_to}]}` | Formats HTML per the collection model; skips duplicates |
-| `update_note` | `id`, `fields` (front, back, audio text only) | updated note | The audio file field changes only through `record_audio` |
+| `add_cards` | `deck`, `cards` (1–50, structured, see below), `record_audio` (default true) | `{added:[id], skipped:[{card, similar_to:[{id, score}]}]}`; with `record_audio` also `audio:{recorded, failed, remaining}` and `media` | Formats HTML per the collection model; skips duplicates. Records the first `MAX_AUDIO_PER_CALL` new notes, `remaining` counts the new notes beyond them. With `record_audio` false, media is not synced |
+| `update_note` | `id`, `fields` (front, back, audio text only) | updated note (as `get_notes`) + `audio_outdated` | Values are raw field content; for a cloze note `front` is the cloze text and `back` the hint. The note must still read to `en` and `pl`, otherwise nothing is saved. `audio_outdated` is true when the audio text changed, or when front or back changed and no `audio` was passed. The audio file field changes only through `record_audio` |
 | `suspend` / `unsuspend` | `note_ids` | counts | All cards of the notes |
 | `add_tags` / `remove_tags` | `note_ids`, `tags` | counts | |
-| `record_audio` | `note_ids` or `query` (default: notes with an empty audio file field), `dry_run` (default false) | `{recorded, skipped, failed, remaining}` | ElevenLabs, no interactive review. At most `MAX_AUDIO_PER_CALL` notes per call; `remaining` counts the rest. `dry_run` only counts, so the caller sees the cost first |
-| `sync_now` | none | sync result | Diagnostics |
+| `record_audio` | `note_ids` (≤100) or `query`, not both; `dry_run` (default false) | `{recorded, skipped, failed:[{id, reason}], remaining, media}`; on `dry_run` `characters` and no `media` | ElevenLabs, no interactive review. Default selection: notes of the basic and cloze note types under `PARENT_DECK` with an empty audio file field. `query` narrows that selection and never widens it; only `note_ids` re-record a filled field. At most `MAX_AUDIO_PER_CALL` notes per call; `remaining` counts the rest. `dry_run` changes and calls nothing, so the caller sees the cost first: the lists are empty, `remaining` counts every selected note, `characters` is what one call without `dry_run` would send to the API |
+| `sync_now` | none | `{status, action, notes, cards, media}` | Diagnostics. Syncs media too, once initialised |
 
 Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `mature`, `by_deck` and `by_note_type`; `today_status` `forecast` and `studied`, with its `days` input. Callers must accept their absence until then.
+
+### Audio and media
+
+- Settings, from the environment only: `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` (default `eleven_v4`), `ELEVENLABS_SPEED` (default `1.0`; the string as written goes into the file name). `MAX_AUDIO_PER_CALL` is part of the collection model. Without the key or the voice id audio is not configured: `add_cards` with `record_audio` and `record_audio` without `dry_run` fail with `validation_error` before anything is written.
+- A recording is the plain text of the audio text field, named as in "Reading cards"; a note without that text is skipped, and a file that is already in the media folder is reused without an API call. A failure is reported per note and takes nothing back; a rejected key or missing credits (HTTP 401, 402) fail the rest of the batch too. The API key is never logged or returned.
+- `media` is `synced`, `skipped_not_initialised`, `timeout` or `failed: <reason>`. Media syncs after the collection, so a failure or timeout (120 s) is reported, not raised: the notes exist, and the files wait for the next media sync.
+- The first download is a one-off command, `python -m anki_bridge.media_sync` (`docs/operations.md`), run again after the working copy volume is wiped.
+- Guard: no media sync starts while the working copy's media database lists a file that is missing or empty, or cannot be read, because that sync would delete the file on every device. A call that writes media then fails with `sync_failed` before writing anything; `sync_now` reports it in `media`.
 
 ### `daily_phrases` rules
 
@@ -192,23 +203,29 @@ Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `matur
 
 What the collection says about today, for a morning check without the user present.
 
-1. Scope: cards in `PARENT_DECK`, not suspended and not buried (`last_review`, rule 8, is the exception). `date` is today's Anki day (it starts at the collection's rollover hour).
+1. Scope: cards in `PARENT_DECK`, not suspended and not buried (`forecast`, rule 6, and `last_review`, rule 8, are the exceptions). `date` is today's Anki day (it starts at the collection's rollover hour).
 2. `queue`: what Anki would show today for `PARENT_DECK`, after today's answers and with the deck limits applied (the scheduler's counts for the deck).
 3. `overdue`: review cards due before today.
 4. `done`: `true` when `queue.learning` and `queue.review` are 0. New cards do not count: how many to learn a day is the user's setting. Limit: a due card moved to a filtered deck outside `PARENT_DECK` is not in `queue`, so `done` can be `true` while `overdue` counts it.
 5. `studied`: today's answers (`reviews`), the cards among them answered for the first time ever (`new`) and the time spent (`minutes`, as in `week_stats`).
-6. `forecast`: review cards due on each of the next `days` days after today (the `days` input arrives with this field), by the current schedule (no simulation of future answers).
+6. `forecast`: cards due on each of the next `days` days after today (the `days` input arrives with this field; 1 to 30, default 7; days with nothing due are listed with 0), by the current schedule (no simulation of future answers). It is Anki's own future due count for `PARENT_DECK` without suspended cards, so it counts review and learning cards, buried ones included; new cards are not in it.
 7. `new_waiting`: all new cards in scope, i.e. the backlog of cards added but not yet studied. With `queue.new` the caller can tell how many days it lasts at today's limit.
 8. `last_review`: time of the newest answer on any card of `PARENT_DECK`, suspended and buried ones included (ISO 8601, UTC), or `null`. The working copy only knows answers that devices have synced, so an old value tells the caller a device has probably not synced and today's numbers may be incomplete.
 
 ### `add_cards` input
 
-Each card is one of:
+`deck` is the full name of an existing deck: `PARENT_DECK` or one below it, not a filtered deck. A call takes 1 to 50 cards. Each card is one of:
 
-- basic: `{native, en, hint?, key?: {en, native}, example?, wrong?, rule?, note?, audio?, tags}`. `example` makes a word card, `wrong` (with `rule`) a mistake card, `key` a sentence with a key phrase, `note` a sentence with a note. The front is `native`, the prompt line and `hint`.
+- basic: `{native, en, hint?, key?: {en, native}, example?, wrong?, rule?, note?, audio?, tags}`, with exactly one of: `example` (+ `note`), a word card; `key` (+ `note`), a sentence with a key phrase; `wrong` (+ `rule`), a mistake card; `note` alone, a sentence with a note. The front is `native`, the prompt line and `hint`.
 - cloze: `{cloze, hint, audio?, tags}`, where `cloze` is the sentence with `{{c1::…}}`; uses the cloze note type.
 
-The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a full stop and `example`; cloze: the sentence without the markers). A card is skipped as a duplicate when `find_similar` finds its sentence, or when its `key.en` (or, for a word card, its `en`) matches a key phrase already in the collection, compared as in `daily_phrases` rule 5.
+Texts take at most 500 characters; `tags` is a non-empty list of tags without spaces. A card that would not read back as written is refused (e.g. bracketed text in `native` of a card without `key` reads as a hint). The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a full stop and `example`; cloze: the sentence without the markers).
+
+The deck, every card, the note types and their fields are checked before the first note is added: on `validation_error` or `not_found` nothing is added.
+
+A card is skipped as a duplicate when `find_similar` finds its sentence or native text (for a cloze card: the sentence without the markers, and the hint), or when its `key.en` (for a word card, its `en`) matches the `en` of any note under `PARENT_DECK` as "Reading cards" gives it, so word cards and key phrases form one pool; matching is as in `daily_phrases` rule 5. Each card is also compared with the ones added earlier in the same call. `similar_to` lists the matching notes (an exact phrase match scores 100).
+
+Audio failures keep the notes: they are added first and recorded afterwards, and `record_audio` records what is left.
 
 ---
 
@@ -278,14 +295,16 @@ The audio text field is `audio` when given, otherwise `en` (word cards: `en`, a 
 
 ### Phase 6. Write tools and audio (1 evening)
 
-- [ ] `add_cards` with structured input (see "`add_cards` input"), `find_similar` and key-phrase duplicate check (skip and report duplicates), HTML formatting per the collection model, read back by the same "Reading cards" module.
-- [ ] `update_note`, `suspend`/`unsuspend`, `add_tags`/`remove_tags`.
-- [ ] Turn media sync on, with a guard first: a working copy whose media database lists files that are missing from the media folder must not sync media (it would delete them on the server and on every device). Test that case.
-- [ ] Decide whether read tools still sync back after the read: today a failed second sync loses an already read result.
-- [ ] `record_audio`: ElevenLabs with the file naming above; store mp3 through the collection's media API; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, model and speed in `.env`. `add_cards` records audio for new cards by default.
-- [ ] Fields deferred from phase 2: `week_stats` `minutes_per_day`, `mature` (at the start and end of the range, from the review log), `by_deck`, `by_note_type`; `today_status` `forecast` and `studied` (`studied.new` only for first answers).
-- [ ] Tests for formatting of every card variant of both note types (a card written by `add_cards` reads back to the same `en`, `pl` and `wrong`), duplicate skipping, the `record_audio` limit and `dry_run`, the deferred fields, and the absence of delete operations.
+- [x] `add_cards` with structured input (see "`add_cards` input"), `find_similar` and key-phrase duplicate check (skip and report duplicates), HTML formatting per the collection model, read back by the same "Reading cards" module.
+- [x] `update_note`, `suspend`/`unsuspend`, `add_tags`/`remove_tags`.
+- [x] Turn media sync on, with a guard first: a working copy whose media database lists files that are missing from the media folder must not sync media (it would delete them on the server and on every device). Test that case.
+- [x] Decide whether read tools still sync back after the read: today a failed second sync loses an already read result. Decided: a call syncs back only when something changed.
+- [x] `record_audio`: ElevenLabs with the file naming above; store mp3 through the collection's media API; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, model and speed in `.env`. `add_cards` records audio for new cards by default.
+- [x] Fields deferred from phase 2: `week_stats` `minutes_per_day`, `mature` (at the start and end of the range, from the review log), `by_deck`, `by_note_type`; `today_status` `forecast` and `studied` (`studied.new` only for first answers).
+- [x] Tests for formatting of every card variant of both note types (a card written by `add_cards` reads back to the same `en`, `pl` and `wrong`), duplicate skipping, the `record_audio` limit and `dry_run`, the deferred fields, and the absence of delete operations.
 - [ ] Deploy these tools only once the deployment's backups and monitoring work: they are the first that change the real collection.
+
+The ticked steps are implemented and tested in the repo. The manual checks (local stack, a real ElevenLabs key, media at real size, the server, the phone) are pending; they are listed in `context/changes/m5-write-tools-audio/plan.md`.
 
 **Done when:** after a voice conversation on the phone, "dodaj karty do Anki" adds cards, skips a known duplicate, and the new cards play ElevenLabs audio after the next sync.
 
