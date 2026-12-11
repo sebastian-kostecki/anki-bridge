@@ -255,8 +255,8 @@ def create_server(
         fields takes the keys front, back and audio. A value replaces the whole
         field and is raw field content (HTML), so read the note with get_notes
         first and keep the markup around what you change. For a cloze note front
-        is the cloze text, which must keep its {{c1::...}} gap, and back is the
-        hint.
+        is the cloze text, which must keep every {{c1::...}}, {{c2::...}} gap it
+        has, with something in each, and back is the hint.
 
         When you change the English, pass audio too; for cloze notes audio is
         the sentence en is read from. The note must still read to an English and

@@ -554,6 +554,107 @@ def test_update_note_of_a_cloze_note_takes_text_and_hint(col, words, settings):
     assert note["Nagranie"] == "[sound:el_0123.mp3]"
 
 
+ONE_GAP = "She is good {{c1::at}} chess."
+TWO_GAPS = "She is {{c1::good}} at {{c2::chess}}."
+
+
+@pytest.mark.parametrize(
+    ("text", "fields", "missing"),
+    [
+        pytest.param(ONE_GAP, {"front": "She is good at chess."}, [1], id="no gap"),
+        pytest.param(ONE_GAP, {"front": ""}, [1], id="no text, audio kept"),
+        pytest.param(ONE_GAP, {"front": "Good {{c1::}} chess."}, [1], id="empty"),
+        pytest.param(
+            ONE_GAP, {"front": "Good {{c1:: ::prep}} chess."}, [1], id="blank"
+        ),
+        pytest.param(
+            ONE_GAP, {"front": "Good {{c1::<br>&nbsp;}} chess."}, [1], id="blank HTML"
+        ),
+        pytest.param(ONE_GAP, {"front": "Good {{c0::at}} chess."}, [1], id="c0"),
+        pytest.param(
+            ONE_GAP, {"front": "Good {{c2::at}} chess."}, [1], id="renumbered"
+        ),
+        pytest.param(
+            ONE_GAP,
+            {"front": "Good at chess.", "back": "{{c1::dobra}} w"},
+            [1],
+            id="gap in the hint only",
+        ),
+        pytest.param(
+            TWO_GAPS, {"front": "She is {{c1::good}} at it."}, [2], id="second dropped"
+        ),
+        pytest.param(
+            TWO_GAPS,
+            {"front": "She is {{c1::good}} at {{c2::}}."},
+            [2],
+            id="second emptied",
+        ),
+        pytest.param(
+            TWO_GAPS,
+            {"front": "She is good at chess.", "back": "dobra", "audio": "New."},
+            [1, 2],
+            id="both dropped",
+        ),
+    ],
+)
+def test_an_update_that_loses_a_cloze_gap_saves_nothing(
+    col, words, settings, text, fields, missing
+):
+    note_id = words.add_cloze(text, audio="She is good at chess.")
+    before = dict(col.get_note(note_id).items())
+
+    with pytest.raises(ValidationFailed) as refused:
+        update_note(col, settings, note_id, fields)
+
+    named = [n for n in (1, 2) if f"{{{{c{n}::...}}}}" in str(refused.value)]
+    assert named == missing
+    assert dict(col.get_note(note_id).items()) == before
+    assert col.note_count() == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "front"),
+    [
+        pytest.param(ONE_GAP, "I am {{c1::at::prep}} home.", id="reworded"),
+        pytest.param(ONE_GAP, TWO_GAPS, id="gap added"),
+        pytest.param(TWO_GAPS, "{{c2::Chess}} is {{c1::fun}}.", id="two kept"),
+        pytest.param(TWO_GAPS, "It is {{c1,2::fun}}.", id="shared deletion"),
+        pytest.param(ONE_GAP, 'This is {{c1::<img src="a.jpg">}}.', id="image"),
+    ],
+)
+def test_an_update_that_keeps_every_cloze_gap_is_saved(
+    col, words, settings, text, front
+):
+    note_id = words.add_cloze(text, audio="She is good at chess.")
+
+    update_note(col, settings, note_id, {"front": front})
+
+    assert col.get_note(note_id)["Tekst"] == front
+
+
+def test_a_cloze_note_without_a_gap_can_be_updated_and_repaired(col, words, settings):
+    broken = "She is good at chess."
+    note_id = words.add_cloze(broken, audio=broken)
+
+    update_note(col, settings, note_id, {"back": "dobra w"})
+    update_note(col, settings, note_id, {"front": broken, "audio": "Good at chess."})
+    with pytest.raises(ValidationFailed, match=r"\{\{c1::"):
+        update_note(col, settings, note_id, {"front": "Good at chess."})
+    assert col.get_note(note_id)["Tekst"] == broken
+
+    update_note(col, settings, note_id, {"front": ONE_GAP})
+
+    note = col.get_note(note_id)
+    assert dict(note.items()) == {
+        "Tekst": ONE_GAP,
+        "Podpowiedz": "dobra w",
+        "Audio": "Good at chess.",
+        "Nagranie": "",
+    }
+    (card,) = note.cards()
+    assert "[...]" in card.question()
+
+
 @pytest.mark.parametrize(
     ("card", "fields", "outdated"),
     [

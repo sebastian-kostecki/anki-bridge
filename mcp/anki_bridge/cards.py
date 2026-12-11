@@ -36,6 +36,8 @@ _BRACKETED = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 _CLOZE = re.compile(r"\{\{c\d+::(.*?)(?:::.*?)?\}\}", re.DOTALL)
 # A first deletion with something in it.
 _FIRST_CLOZE = re.compile(r"\{\{c1::(?!::|\s*\}\}).+?\}\}", re.DOTALL)
+# What fills a gap without reading as text.
+_GAP_MEDIA = re.compile(r"<img\b|\[sound:", re.IGNORECASE)
 
 
 class _TextExtractor(HTMLParser):
@@ -183,6 +185,23 @@ def _configured_field(note: Note, name: str) -> str:
     if name not in note.keys():
         raise NotFound(f"field {name!r} does not exist in the cloze note type")
     return note[name]
+
+
+def cloze_gaps(
+    col: Collection, note_type: dict, field: str, text: str
+) -> tuple[set[int], set[int]]:
+    """(numbers, filled): the cloze numbers Anki finds in text as that field,
+    and those of them whose gap hides something."""
+    # Anki looks for gaps in every field, so the text goes into an empty note.
+    probe = col.new_note(note_type)
+    probe[field] = text
+    numbers = set(probe.cloze_numbers_in_fields())
+    filled = set()
+    for number in numbers:
+        hidden = col.extract_cloze_for_typing(text, number)
+        if _plain_line(hidden) or _GAP_MEDIA.search(hidden):
+            filled.add(number)
+    return numbers, filled
 
 
 def read_note(note: Note, settings: Settings) -> dict:

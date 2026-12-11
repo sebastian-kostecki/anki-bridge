@@ -26,6 +26,7 @@ from .cards import (
     NewCard,
     build_card,
     check_tags,
+    cloze_gaps,
     get_notes,
     load_notes,
     new_note,
@@ -159,14 +160,27 @@ def _as_saved(value: str) -> str:
     return unicodedata.normalize("NFC", _CONTROL_CHARACTERS.sub("", value))
 
 
+def _check_gaps(
+    col: Collection, note_type: dict, field: str, before: str, after: str
+) -> None:
+    """Refuse a new cloze text that would leave a card with nothing to ask."""
+    numbers, _ = cloze_gaps(col, note_type, field, before)
+    _, filled = cloze_gaps(col, note_type, field, after)
+    # A text that had no gap still needs one.
+    if missing := sorted(numbers - filled) or ([] if filled else [1]):
+        gaps = " and ".join(f"{{{{c{number}::...}}}}" for number in missing)
+        raise ValidationFailed(f"the cloze text lacks {gaps} with something in it")
+
+
 def update_note(
     col: Collection, settings: Settings, note_id: int, fields: Mapping[str, str]
 ) -> dict:
     """Replace the raw content of front, back and/or audio text.
 
     For a cloze note, front is the cloze text and back the hint. The note must
-    still read to an "en" and a "pl" afterwards, otherwise nothing is saved.
-    The audio file field is never touched.
+    still read to an "en" and a "pl" afterwards, and a new cloze text must keep
+    every gap number the old one had, with at least one gap in any case;
+    otherwise nothing is saved. The audio file field is never touched.
 
     Returns the note as get_notes does, plus audio_outdated: true when the
     audio text changed, or when front or back changed and no audio was passed.
@@ -181,6 +195,7 @@ def update_note(
 
     note = load_notes(col, [note_id])[0]
     names = _field_names(note, settings)
+    before = dict(note.items())
     changed = set()
     for key, value in given.items():
         name = names[key]
@@ -199,6 +214,10 @@ def update_note(
             raise ValidationFailed(
                 f"the note would no longer read: {' and '.join(empty)} would be empty"
             )
+        note_type = note.note_type()
+        if "front" in changed and note_type["name"] == settings.cloze_note_type:
+            field = names["front"]
+            _check_gaps(col, note_type, field, before[field], note[field])
         col.update_note(note)
 
     outdated = "audio" in changed or ("audio" not in given and bool(changed))
