@@ -445,9 +445,9 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [x] 2.1 All tests pass: `scripts/test.sh`
-- [x] 2.2 Every variant reads back: `scripts/test.sh tests/test_writes.py -k round_trip`
-- [x] 2.3 Exact tool set, no delete: `scripts/test.sh tests/test_server.py -k exposed`
+- [x] 2.1 All tests pass: `scripts/test.sh` — ceedb2c
+- [x] 2.2 Every variant reads back: `scripts/test.sh tests/test_writes.py -k round_trip` — ceedb2c
+- [x] 2.3 Exact tool set, no delete: `scripts/test.sh tests/test_server.py -k exposed` — ceedb2c
 
 #### Manual
 
@@ -457,8 +457,8 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [ ] 3.1 All tests pass: `scripts/test.sh`
-- [ ] 3.2 Limit and dry run: `scripts/test.sh tests/test_audio.py -k "limit or dry_run"`
+- [x] 3.1 All tests pass: `scripts/test.sh`
+- [x] 3.2 Limit and dry run: `scripts/test.sh tests/test_audio.py -k "limit or dry_run"`
 
 #### Manual
 

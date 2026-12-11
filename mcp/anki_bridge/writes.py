@@ -1,7 +1,8 @@
-"""The write tools: add cards, change notes, suspend, tag.
+"""The write tools: add cards, change notes, suspend, tag, record audio.
 
 Nothing here deletes anything. Every input is checked before the first change,
-so a refused call leaves the collection as it was.
+so a refused call leaves the collection as it was. A recording that fails is
+reported per note and takes nothing else back.
 """
 
 from __future__ import annotations
@@ -14,8 +15,11 @@ from collections.abc import Mapping, Sequence
 # anki.collection must be imported before other anki modules.
 from anki.collection import Collection
 from anki.consts import QUEUE_TYPE_SUSPENDED
+from anki.errors import InvalidInput, SearchError
 from anki.notes import Note
 from anki.utils import ids2str
+
+from . import audio
 
 # Names, not the module: "cards" is what add_cards takes.
 from .cards import (
@@ -86,14 +90,26 @@ def _duplicates(
 
 
 def add_cards(
-    col: Collection, settings: Settings, deck: str, cards: Sequence[Mapping]
+    col: Collection,
+    settings: Settings,
+    deck: str,
+    cards: Sequence[Mapping],
+    *,
+    tts: audio.TextToSpeech | None = None,
+    record_audio: bool = False,
 ) -> dict:
     """Add the cards that are not in the collection yet, in the given order.
 
     Returns {added: [note id], skipped: [{card, similar_to: [{id, score}]}]},
     where card is the input as given. A card is also compared with the ones
     added before it in the same call.
+
+    With record_audio, the first max_audio_per_call new notes are recorded and
+    the result also has audio: {recorded, failed, remaining}. Call it then in a
+    session(media=True). Without a tts client nothing is added.
     """
+    if record_audio and tts is None:
+        raise ValidationFailed(audio.NOT_CONFIGURED)
     if not 1 <= len(cards) <= MAX_CARDS:
         raise ValidationFailed(f"pass between 1 and {MAX_CARDS} cards")
     deck_id = _target_deck(col, settings, deck)
@@ -116,7 +132,17 @@ def add_cards(
         col.add_note(note, deck_id)
         added.append(note.id)
         pool[normalize_phrase(card.en)].append(note.id)
-    return {"added": added, "skipped": skipped}
+    result = {"added": added, "skipped": skipped}
+
+    if record_audio:
+        batch = added[: settings.max_audio_per_call]
+        outcome = audio.record(col, settings, tts, batch)
+        result["audio"] = {
+            "recorded": outcome["recorded"],
+            "failed": outcome["failed"],
+            "remaining": len(added) - len(batch),
+        }
+    return result
 
 
 def _field_names(note: Note, settings: Settings) -> dict[str, str]:
@@ -218,3 +244,73 @@ def remove_tags(col: Collection, note_ids: Sequence[int], tags: Sequence[str]) -
     joined = " ".join(check_tags(tags))
     ids = _unique_ids(col, note_ids)
     return {"notes_changed": col.tags.bulk_remove(ids, joined).count}
+
+
+def _unrecorded(col: Collection, settings: Settings, query: str | None) -> list[int]:
+    """Notes of the two note types under the parent deck with no recording.
+
+    Oldest first, but notes with no audio text last: they are only skipped, and
+    must not use up the limit of every call.
+    """
+    note_ids = {note_id for _, note_id in scope_cards(col, settings)}
+    # Intersected here, so that no query can widen the selection.
+    if query is not None:
+        try:
+            note_ids &= set(col.find_notes(query))
+        except (SearchError, InvalidInput) as error:
+            raise ValidationFailed(f"invalid search query: {error}") from error
+
+    types = (settings.note_type, settings.cloze_note_type)
+    field = settings.field_audio_file
+    notes = [
+        note
+        for note in map(col.get_note, sorted(note_ids))
+        if note.note_type()["name"] in types
+        and field in note.keys()
+        and not note[field].strip()
+    ]
+    notes.sort(key=lambda note: not audio.audio_text(note, settings))
+    return [note.id for note in notes]
+
+
+def record_audio(
+    col: Collection,
+    settings: Settings,
+    tts: audio.TextToSpeech | None,
+    note_ids: Sequence[int] | None = None,
+    query: str | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Record at most max_audio_per_call notes.
+
+    Without note_ids: the notes under the parent deck that have no recording,
+    narrowed by query. note_ids are taken as given, also when recorded already.
+
+    Returns {recorded, skipped, failed, remaining}, remaining counting the
+    selected notes beyond the limit. A dry run changes and calls nothing:
+    remaining then counts every selected note, and characters is what the same
+    call without dry_run would send to the API.
+
+    Unless it is a dry run, call it in a session(media=True).
+    """
+    if note_ids is not None and query is not None:
+        raise ValidationFailed("pass note_ids or query, not both")
+    if tts is None and not dry_run:
+        raise ValidationFailed(audio.NOT_CONFIGURED)
+
+    if note_ids is None:
+        selected = _unrecorded(col, settings, query)
+    else:
+        selected = _unique_ids(col, note_ids)
+    batch = selected[: settings.max_audio_per_call]
+
+    if dry_run:
+        return {
+            "recorded": [],
+            "skipped": [],
+            "failed": [],
+            "remaining": len(selected),
+            "characters": audio.characters(col, settings, batch),
+        }
+    outcome = audio.record(col, settings, tts, batch)
+    return {**outcome, "remaining": len(selected) - len(batch)}

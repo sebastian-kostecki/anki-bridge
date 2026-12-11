@@ -6,6 +6,7 @@ settings, including all secrets, come from the environment only.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from collections.abc import Mapping
@@ -36,6 +37,7 @@ _MODEL_KEYS = (
     "fresh_n",
     "failed_n",
     "fresh_min_ivl",
+    "max_audio_per_call",
 )
 
 # Integer settings and the smallest value each accepts.
@@ -46,6 +48,7 @@ _MINIMUMS = {
     "fresh_n": 0,
     "failed_n": 0,
     "fresh_min_ivl": 0,
+    "max_audio_per_call": 1,
 }
 
 DEFAULT_PHRASE_TAGS = (
@@ -93,6 +96,7 @@ class Settings:
     fresh_n: int = 2
     failed_n: int = 2
     fresh_min_ivl: int = 7
+    max_audio_per_call: int = 30
 
     # Server
     sync_url: str = "http://anki-sync:8080/"
@@ -105,6 +109,11 @@ class Settings:
     allowed_github_ids: tuple[str, ...] = ()
     allowed_redirect_uris: tuple[str, ...] = DEFAULT_REDIRECT_URIS
     time_zone: str = ""
+    elevenlabs_api_key: str = field(default="", repr=False)  # empty: no audio
+    elevenlabs_voice_id: str = ""
+    elevenlabs_model: str = "eleven_v4"
+    # Kept as written: it is part of the hash in recording file names.
+    elevenlabs_speed: str = "1.0"
 
 
 def _as_list(value) -> tuple[str, ...]:
@@ -158,6 +167,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         "allowed_github_ids": "ALLOWED_GITHUB_IDS",
         "allowed_redirect_uris": "ALLOWED_REDIRECT_URIS",
         "time_zone": "TZ",
+        "elevenlabs_api_key": "ELEVENLABS_API_KEY",
+        "elevenlabs_voice_id": "ELEVENLABS_VOICE_ID",
+        "elevenlabs_model": "ELEVENLABS_MODEL",
+        "elevenlabs_speed": "ELEVENLABS_SPEED",
     }
     for key, variable in server_variables.items():
         if variable in env:
@@ -176,6 +189,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             values[key] = int(values[key])
             if values[key] < minimum:
                 raise ValueError(f"{key.upper()} must be at least {minimum}")
+    if "elevenlabs_speed" in values:
+        # Checked only: the value stays the exact string.
+        try:
+            speed = float(values["elevenlabs_speed"])
+        except ValueError:
+            speed = math.nan
+        if not math.isfinite(speed):
+            raise ValueError("ELEVENLABS_SPEED must be a number")
     if "sync_url" in values:
         values["sync_url"] = values["sync_url"].rstrip("/") + "/"
 

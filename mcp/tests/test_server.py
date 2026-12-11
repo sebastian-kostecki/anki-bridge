@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 from fastmcp import Client, FastMCP
@@ -12,12 +13,15 @@ from fastmcp.server.auth.providers.github import GitHubProvider
 from key_value.aio.stores.memory import MemoryStore
 from starlette.testclient import TestClient
 
+from anki_bridge import server as server_module
 from anki_bridge.auth import AllowlistGitHubProvider, build_auth
 from anki_bridge.collection import WorkingCopy
 from anki_bridge.config import Settings
 from anki_bridge.server import create_server
 
-from conftest import SYNC_PASSWORD, SYNC_USER
+from conftest import SYNC_PASSWORD, SYNC_USER, Deck
+from test_audio import FakeTTS
+from test_collection_sync import Desktop
 
 BASE_URL = "http://localhost:8000"
 ALLOWED_ID = "4242"
@@ -40,6 +44,7 @@ TOOLS = {
     "unsuspend",
     "add_tags",
     "remove_tags",
+    "record_audio",
 }
 WRITE_TOOLS = {
     "add_cards",
@@ -48,10 +53,15 @@ WRITE_TOOLS = {
     "unsuspend",
     "add_tags",
     "remove_tags",
+    "record_audio",
 }
+# The tools that also call the text-to-speech service.
+ONLINE_TOOLS = {"add_cards", "record_audio"}
 
 
-def make_server(tmp_path, url: str, password: str = SYNC_PASSWORD) -> FastMCP:
+def make_server(
+    tmp_path, url: str, password: str = SYNC_PASSWORD, **options
+) -> FastMCP:
     settings = Settings(
         base_url=BASE_URL,
         github_client_id="synthetic-client-id",
@@ -60,7 +70,7 @@ def make_server(tmp_path, url: str, password: str = SYNC_PASSWORD) -> FastMCP:
     )
     working = WorkingCopy(tmp_path / "copy", url, SYNC_USER, password)
     auth = build_auth(settings, client_storage=MemoryStore())
-    return create_server(settings, working, auth)
+    return create_server(settings, working, auth, **options)
 
 
 def http(server: FastMCP) -> TestClient:
@@ -208,7 +218,9 @@ def test_exactly_the_read_and_write_tools_are_exposed(tmp_path):
         annotations = tools[name].annotations
         assert annotations.read_only_hint is False, name
         assert annotations.destructive_hint is (name == "update_note"), name
-        assert annotations.open_world_hint is False, name
+        assert annotations.open_world_hint is (name in ONLINE_TOOLS), name
+    add_cards_input = tools["add_cards"].input_schema["properties"]
+    assert add_cards_input["record_audio"]["default"] is True
 
 
 def test_tools_sync_first(tmp_path, sync_server):
@@ -230,6 +242,7 @@ def test_tools_sync_first(tmp_path, sync_server):
             {
                 "deck": "Angielski",
                 "cards": [{"native": "dom", "en": "house", "note": "n", "tags": ["t"]}],
+                "record_audio": False,
             },
             "not_found",
         ),
@@ -238,6 +251,9 @@ def test_tools_sync_first(tmp_path, sync_server):
         ("unsuspend", {"note_ids": [1]}, "not_found"),
         ("add_tags", {"note_ids": [1], "tags": ["two words"]}, "validation_error"),
         ("remove_tags", {"note_ids": [1], "tags": ["a"]}, "not_found"),
+        ("record_audio", {}, "validation_error"),
+        ("record_audio", {"note_ids": [1], "query": ""}, "validation_error"),
+        ("record_audio", {"dry_run": True}, "not_found"),
     ],
 )
 def test_errors_start_with_their_code(tmp_path, sync_server, tool, arguments, code):
@@ -248,3 +264,137 @@ def test_errors_start_with_their_code(tmp_path, sync_server, tool, arguments, co
 def test_sync_failure_is_reported(tmp_path):
     with pytest.raises(ToolError, match="^sync_failed: "):
         call(make_server(tmp_path, "http://127.0.0.1:1/"), "sync_now", {})
+
+
+# Audio through MCP, with a fake text-to-speech client.
+
+WORDS = "Angielski::Słowa"
+NEW_CARD = {
+    "deck": WORDS,
+    "cards": [
+        {
+            "native": "To zależy od ciebie.",
+            "en": "It is up to you.",
+            "note": "a remark",
+            "tags": ["zwrot"],
+        }
+    ],
+}
+
+
+@pytest.fixture
+def library(tmp_path, sync_server):
+    """A synced collection with both note types and one note without audio."""
+    desktop = Desktop(tmp_path / "desktop", sync_server)
+    deck = Deck(desktop.col)
+    note_id = deck.add("make sure")
+    note = desktop.col.get_note(note_id)
+    note["Audio"] = "Make sure."
+    desktop.col.update_note(note)
+    desktop.col.decks.id(WORDS)
+    desktop.sync()
+    yield desktop, note_id
+    desktop.col.close()
+
+
+def recordings(server: FastMCP, ids: list[int]) -> list[str]:
+    notes = call(server, "get_notes", {"ids": ids})["result"]
+    return [note["fields"]["Nagranie"] for note in notes]
+
+
+@pytest.mark.parametrize(
+    ("initialised", "media"),
+    [(True, "synced"), (False, "skipped_not_initialised")],
+)
+def test_add_cards_records_audio_by_default(
+    tmp_path, sync_server, library, initialised, media
+):
+    desktop, _ = library
+    if initialised:
+        WorkingCopy(
+            tmp_path / "copy", sync_server, SYNC_USER, SYNC_PASSWORD
+        ).first_media_sync()
+    tts = FakeTTS()
+    server = make_server(tmp_path, sync_server, tts=tts)
+
+    result = call(server, "add_cards", NEW_CARD)
+
+    (added,) = result["added"]
+    assert result["audio"] == {"recorded": [added], "failed": [], "remaining": 0}
+    assert result["media"] == media
+    assert tts.texts == ["It is up to you."]
+    (sound,) = recordings(server, [added])
+    name = sound.removeprefix("[sound:").removesuffix("]")
+    desktop.sync()
+    assert desktop.col.get_note(added)["Nagranie"] == sound
+    on_desktop = Path(desktop.col.media.dir()) / name
+    assert on_desktop.is_file() is initialised
+
+
+def test_add_cards_with_record_audio_false_records_nothing(
+    tmp_path, sync_server, library
+):
+    tts = FakeTTS()
+    server = make_server(tmp_path, sync_server, tts=tts)
+
+    result = call(server, "add_cards", NEW_CARD | {"record_audio": False})
+
+    assert set(result) == {"added", "skipped"}
+    assert recordings(server, result["added"]) == [""]
+    assert tts.texts == []
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"), [("add_cards", NEW_CARD), ("record_audio", {})]
+)
+def test_audio_without_a_key_changes_nothing(
+    tmp_path, sync_server, library, tool, arguments
+):
+    _, note_id = library
+    server = make_server(tmp_path, sync_server)
+
+    with pytest.raises(ToolError, match="^validation_error: audio is not configured"):
+        call(server, tool, arguments)
+
+    assert call(server, "search_notes", {"query": ""})["total"] == 1
+    assert recordings(server, [note_id]) == [""]
+
+
+def test_record_audio_reports_the_media_outcome(tmp_path, sync_server, library):
+    _, note_id = library
+    server = make_server(tmp_path, sync_server, tts=FakeTTS())
+
+    assert call(server, "record_audio", {}) == {
+        "recorded": [note_id],
+        "skipped": [],
+        "failed": [],
+        "remaining": 0,
+        "media": "skipped_not_initialised",
+    }
+
+
+def test_record_audio_dry_run_needs_no_key_and_syncs_no_media(
+    tmp_path, sync_server, library
+):
+    _, note_id = library
+    server = make_server(tmp_path, sync_server)
+
+    assert call(server, "record_audio", {"dry_run": True}) == {
+        "recorded": [],
+        "skipped": [],
+        "failed": [],
+        "remaining": 1,
+        "characters": len("Make sure."),
+    }
+    assert recordings(server, [note_id]) == [""]
+
+
+def test_the_client_comes_from_the_settings(
+    tmp_path, sync_server, library, monkeypatch
+):
+    tts = FakeTTS()
+    monkeypatch.setattr(server_module, "from_settings", lambda settings: tts)
+
+    call(make_server(tmp_path, sync_server), "record_audio", {})
+
+    assert tts.texts == ["Make sure."]

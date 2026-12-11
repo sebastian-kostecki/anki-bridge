@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from . import cards, phrases, similar, stats, writes
+from .audio import TextToSpeech, from_settings
 from .auth import build_auth
 from .collection import WorkingCopy
 from .config import Settings, load_settings, missing_server_settings
@@ -33,6 +34,10 @@ _WRITE = {
 }
 # Replaces what was in a field.
 _OVERWRITE = _WRITE | {"destructiveHint": True}
+# Also calls the text-to-speech API.
+_ONLINE_WRITE = _WRITE | {"openWorldHint": True}
+# None is a value of tts: audio is not configured.
+_FROM_SETTINGS = object()
 
 T = TypeVar("T")
 
@@ -46,9 +51,14 @@ def _reporting(action: Callable[[], T]) -> T:
 
 
 def create_server(
-    settings: Settings, working_copy: WorkingCopy, auth: AuthProvider
+    settings: Settings,
+    working_copy: WorkingCopy,
+    auth: AuthProvider,
+    tts: TextToSpeech | None = _FROM_SETTINGS,
 ) -> FastMCP:
     # auth is required on purpose: there is no way to run this without it.
+    if tts is _FROM_SETTINGS:
+        tts = from_settings(settings)
     mcp = FastMCP(
         "anki-bridge",
         auth=auth,
@@ -57,15 +67,24 @@ def create_server(
         instructions=(
             "Read and write access to the user's Anki collection: search and "
             "review statistics, adding cards, changing notes, suspending and "
-            "tagging them. Nothing can be deleted; to take a note out of "
-            "reviews, suspend it."
+            "tagging them, recording audio for them. Nothing can be deleted; "
+            "to take a note out of reviews, suspend it. Recording audio is "
+            "paid per character: add_cards records new cards unless "
+            "record_audio is false; before record_audio, run it with dry_run "
+            "to see the cost."
         ),
     )
 
-    def in_session(operation: Callable[[Collection], T]) -> T:
+    def in_session(operation: Callable[[Collection], T], media: bool = False) -> T:
+        """With media, for an operation that writes media files and returns a
+        dict: media is synced too, and the dict gains the outcome."""
+
         def run() -> T:
-            with working_copy.session() as col:
-                return operation(col)
+            session = working_copy.session(media=media)
+            with session as col:
+                result = operation(col)
+            # Known only once the session has ended.
+            return result | {"media": session.media} if media else result
 
         return _reporting(run)
 
@@ -155,8 +174,8 @@ def create_server(
             lambda col: similar.find_similar(col, settings, text, native, threshold)
         )
 
-    @mcp.tool(annotations=_WRITE)
-    def add_cards(deck: str, cards: list[dict]) -> dict:
+    @mcp.tool(annotations=_ONLINE_WRITE)
+    def add_cards(deck: str, cards: list[dict], record_audio: bool = True) -> dict:
         """Add 1 to 50 new cards, skipping the ones the collection already has.
 
         deck is the full name of an existing deck: the parent deck of the
@@ -187,16 +206,33 @@ def create_server(
         sentence without the gap markers). tags is a non-empty list of tags
         without spaces. Each text takes at most 500 characters.
 
+        record_audio (default true) records the audio text of the new notes
+        with a text-to-speech service that is paid per character. When audio is
+        not configured, the call is refused and nothing is added; pass false to
+        add the cards without audio.
+
         Returns {added, skipped}: added holds the new note ids; each skipped
         item is {card, similar_to: [{id, score}]}, the card as given and the
         notes that already teach it. One invalid card refuses the whole call and
         nothing is added.
+
+        With record_audio also audio: {recorded, failed: [{id, reason}],
+        remaining} and media. remaining counts new notes beyond the per-call
+        limit; record them with record_audio. The notes stay when audio fails.
+        media is "synced" when the files reached the sync server; otherwise
+        ("skipped_not_initialised", "timeout" or "failed: reason") devices do
+        not have them yet.
         """
         given = [
             {key: value for key, value in card.items() if value is not None}
             for card in cards
         ]
-        return in_session(lambda col: writes.add_cards(col, settings, deck, given))
+        return in_session(
+            lambda col: writes.add_cards(
+                col, settings, deck, given, tts=tts, record_audio=record_audio
+            ),
+            media=record_audio,
+        )
 
     @mcp.tool(annotations=_OVERWRITE)
     def update_note(
@@ -254,6 +290,39 @@ def create_server(
         Returns {notes_changed}.
         """
         return in_session(lambda col: writes.remove_tags(col, note_ids, tags))
+
+    @mcp.tool(annotations=_ONLINE_WRITE)
+    def record_audio(
+        note_ids: list[int] | None = None,
+        query: str | None = None,
+        dry_run: bool = False,
+    ) -> dict:
+        """Record audio for notes with a text-to-speech service.
+
+        This costs money: it is paid per character. Run it with dry_run first
+        and tell the user the cost.
+
+        By default it takes the notes under the parent deck, basic and cloze,
+        that have no recording yet. query (Anki search syntax) narrows that
+        selection and cannot widen it. note_ids (up to 100) picks notes instead,
+        and records them again even when they have a recording; pass note_ids or
+        query, not both. One call records a limited number of notes.
+
+        Returns {recorded, skipped, failed: [{id, reason}], remaining, media}:
+        skipped notes have no audio text, remaining counts the selected notes
+        beyond the limit of this call, and media is "synced" when the files
+        reached the sync server.
+
+        dry_run records and changes nothing: recorded, skipped and failed are
+        empty, remaining counts every selected note, characters is what one call
+        without dry_run would send to the service, and there is no media.
+        """
+        return in_session(
+            lambda col: writes.record_audio(
+                col, settings, tts, note_ids, query, dry_run
+            ),
+            media=not dry_run,
+        )
 
     @mcp.tool(annotations={"openWorldHint": False})
     def sync_now() -> dict:
