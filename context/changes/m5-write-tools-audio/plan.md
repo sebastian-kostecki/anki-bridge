@@ -480,8 +480,8 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [ ] 5.1 CI is green on the pull request and on `main` after the merge
-- [x] 5.2 All tests pass: `scripts/test.sh`
+- [x] 5.1 CI is green on the pull request and on `main` after the merge — 02f5c2a
+- [x] 5.2 All tests pass: `scripts/test.sh` — 02f5c2a
 
 #### Manual
 
