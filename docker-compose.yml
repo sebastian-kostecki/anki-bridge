@@ -80,6 +80,8 @@ services:
       FIELD_BACK: ${FIELD_BACK:-}
       FIELD_AUDIO_TEXT: ${FIELD_AUDIO_TEXT:-}
       FIELD_AUDIO_FILE: ${FIELD_AUDIO_FILE:-}
+      FRONT_PROMPT: ${FRONT_PROMPT:-}
+      WRONG_LABEL: ${WRONG_LABEL:-}
       PHRASE_TAGS: ${PHRASE_TAGS:-}
       SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-}
       CLOZE_NOTE_TYPE: ${CLOZE_NOTE_TYPE:-}
@@ -92,12 +94,20 @@ services:
       FRESH_N: ${FRESH_N:-}
       FAILED_N: ${FAILED_N:-}
       FRESH_MIN_IVL: ${FRESH_MIN_IVL:-}
+      MAX_AUDIO_PER_CALL: ${MAX_AUDIO_PER_CALL:-}
+      # Optional recordings. An earlier tool's files are reused only when voice,
+      # model and speed are the same strings as it used; changing any of them
+      # gives new file names.
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      ELEVENLABS_MODEL: ${ELEVENLABS_MODEL:-}
+      ELEVENLABS_SPEED: ${ELEVENLABS_SPEED:-}
     volumes:
       - mcp-data:/data/collection
       - mcp-auth:/data/auth
     networks:
       - anki-internal
-      # anki-internal has no route out; GitHub OAuth needs one.
+      # anki-internal has no route out; GitHub OAuth and ElevenLabs need one.
       - outbound
     healthcheck:
       test:

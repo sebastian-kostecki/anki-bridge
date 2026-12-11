@@ -1,0 +1,255 @@
+"""ElevenLabs recordings: file names, the API call and storing the file.
+
+A recording is named after everything that shapes its sound, so a file that is
+already in the media folder is reused instead of paid for again, including one
+made by an earlier tool that used the same names.
+
+The API key goes into one request header and nowhere else: no error raised here
+quotes or chains an exception of the HTTP library, and redirects, which would
+carry the header to another address, are not followed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import logging
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Protocol
+
+# anki.collection must be imported before other anki modules.
+from anki.collection import Collection
+from anki.errors import AnkiException
+from anki.notes import Note
+
+from .cards import html_to_text, load_notes
+from .config import Settings
+
+logger = logging.getLogger(__name__)
+
+BASE_URL = "https://api.elevenlabs.io"
+OUTPUT_FORMAT = "mp3_44100_128"
+# Seconds, for each network step of one request.
+TIMEOUT = 30.0
+NOT_CONFIGURED = (
+    "audio is not configured: set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID"
+)
+
+# A bad key, no credits or an unknown voice: every further request would fail the
+# same way.
+_FATAL_STATUSES = (401, 402, 404)
+_REASONS = {
+    400: "ElevenLabs rejected the input",
+    401: "ElevenLabs rejected the API key",
+    402: "not enough ElevenLabs credits",
+    404: "ElevenLabs does not know the voice",
+    422: "ElevenLabs rejected the input",
+    429: "ElevenLabs rate or concurrency limit reached",
+}
+
+
+class TextToSpeechError(Exception):
+    """No audio for one text. The message is safe to show to the caller.
+
+    unreachable: the connection failed or timed out, so no answer was received.
+    """
+
+    def __init__(
+        self, reason: str, status: int | None = None, unreachable: bool = False
+    ) -> None:
+        super().__init__(reason)
+        self.status = status
+        self.unreachable = unreachable
+
+
+class TextToSpeech(Protocol):
+    def synthesize(self, text: str) -> bytes:
+        """The mp3 of the text. Raises TextToSpeechError."""
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # the 3xx answer is then an HTTPError
+
+
+class ElevenLabs:
+    def __init__(
+        self,
+        api_key: str,
+        voice_id: str,
+        model: str,
+        speed: str,
+        base_url: str = BASE_URL,
+    ) -> None:
+        self._api_key = api_key
+        self._url = (
+            f"{base_url.rstrip('/')}/v1/text-to-speech/"
+            f"{urllib.parse.quote(voice_id, safe='')}?output_format={OUTPUT_FORMAT}"
+        )
+        self._model = model
+        self._speed = float(speed)  # checked by load_settings
+        self._opener = urllib.request.build_opener(_NoRedirects)
+
+    def synthesize(self, text: str) -> bytes:
+        body = {
+            "text": text,
+            "model_id": self._model,
+            "voice_settings": {"speed": self._speed},
+        }
+        # Raised after the except blocks, so the library's exception, which can
+        # hold the request or a header value, is not kept as its context.
+        failure = None
+        data = b""
+        try:
+            request = urllib.request.Request(
+                self._url,
+                data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            request.add_header("xi-api-key", self._api_key)
+            with self._opener.open(request, timeout=TIMEOUT) as response:
+                data = response.read()
+        except urllib.error.HTTPError as error:
+            error.close()
+            failure = _http_failure(error.code)
+        except (OSError, http.client.HTTPException) as error:
+            failure = TextToSpeechError(
+                f"cannot reach ElevenLabs ({type(error).__name__})", unreachable=True
+            )
+        except Exception as error:
+            # For example a ValueError that quotes the API key header.
+            failure = TextToSpeechError(
+                f"ElevenLabs request failed ({type(error).__name__})"
+            )
+        if failure is not None:
+            raise failure
+        if not data:
+            raise TextToSpeechError("ElevenLabs returned no audio")
+        return data
+
+
+def _http_failure(status: int) -> TextToSpeechError:
+    reason = _REASONS.get(status)
+    if reason is None:
+        reason = (
+            "ElevenLabs server error" if status >= 500 else "ElevenLabs request failed"
+        )
+    return TextToSpeechError(f"{reason} (HTTP {status})", status)
+
+
+def from_settings(settings: Settings) -> ElevenLabs | None:
+    """The ElevenLabs client, or None when audio is not configured."""
+    if not (settings.elevenlabs_api_key and settings.elevenlabs_voice_id):
+        return None
+    return ElevenLabs(
+        settings.elevenlabs_api_key,
+        settings.elevenlabs_voice_id,
+        settings.elevenlabs_model,
+        settings.elevenlabs_speed,
+    )
+
+
+def file_name(voice: str, model: str, speed: str, text: str) -> str:
+    key = f"{voice}|{model}|{speed}|{text}"
+    return f"el_{hashlib.sha1(key.encode()).hexdigest()[:16]}.mp3"
+
+
+def audio_text(note: Note, settings: Settings) -> str:
+    """The text to record: "" when the note has none."""
+    name = settings.field_audio_text
+    return html_to_text(note[name]) if name in note.keys() else ""
+
+
+def _name_for(settings: Settings, text: str) -> str:
+    return file_name(
+        settings.elevenlabs_voice_id,
+        settings.elevenlabs_model,
+        settings.elevenlabs_speed,
+        text,
+    )
+
+
+def _stored(col: Collection, name: str) -> bool:
+    path = Path(col.media.dir()) / name
+    return path.is_file() and path.stat().st_size > 0
+
+
+def characters(col: Collection, settings: Settings, note_ids: Sequence[int]) -> int:
+    """How many characters record would send to the API for these notes.
+
+    Changes nothing and calls nothing. A text recorded already, or repeated
+    among the notes, counts once at most.
+    """
+    texts = {}
+    for note_id in note_ids:
+        note = load_notes(col, [note_id])[0]
+        text = audio_text(note, settings)
+        if text and settings.field_audio_file in note.keys():
+            texts[_name_for(settings, text)] = text
+    return sum(len(text) for name, text in texts.items() if not _stored(col, name))
+
+
+def record(
+    col: Collection,
+    settings: Settings,
+    tts: TextToSpeech,
+    note_ids: Sequence[int],
+) -> dict:
+    """Record the audio text of every given note into its audio file field.
+
+    Returns {recorded: [id], skipped: [id], failed: [{id, reason}]}; skipped
+    notes have no text. A filled audio file field is replaced, so the caller
+    selects the notes and limits their number. An unknown id raises NotFound
+    before anything is recorded. A failure that every following note would hit
+    too (HTTP 401, 402 or 404, or no answer from the API) fails the rest of the
+    notes with the same reason, without further requests.
+
+    Writes media files: call it in a session(media=True).
+    """
+    # One at a time: load_notes caps the length of a list, record does not.
+    notes = [load_notes(col, [note_id])[0] for note_id in dict.fromkeys(note_ids)]
+    field = settings.field_audio_file
+
+    recorded, skipped, failed = [], [], []
+    stopped = None
+    for note in notes:
+        if stopped is not None:
+            failed.append({"id": note.id, "reason": stopped})
+            continue
+        text = audio_text(note, settings)
+        if not text:
+            skipped.append(note.id)
+            continue
+        # Checked first: audio with nowhere to go is not worth paying for.
+        if field not in note.keys():
+            reason = f"the note type has no field {field!r}"
+            failed.append({"id": note.id, "reason": reason})
+            continue
+
+        name = _name_for(settings, text)
+        try:
+            if not _stored(col, name):
+                data = tts.synthesize(text)
+                name = col.media.write_data(name, data)
+        except TextToSpeechError as error:
+            logger.warning("no audio: %s", error)
+            failed.append({"id": note.id, "reason": str(error)})
+            if error.unreachable or error.status in _FATAL_STATUSES:
+                stopped = str(error)
+            continue
+        except (AnkiException, OSError) as error:
+            logger.warning("cannot store a recording: %s", type(error).__name__)
+            failed.append({"id": note.id, "reason": "cannot store the audio file"})
+            continue
+
+        if note[field] != (sound := f"[sound:{name}]"):
+            note[field] = sound
+            col.update_note(note)
+        recorded.append(note.id)
+    return {"recorded": recorded, "skipped": skipped, "failed": failed}

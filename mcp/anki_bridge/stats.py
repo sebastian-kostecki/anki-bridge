@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 # anki.collection must be imported before other anki modules.
-from anki.collection import Collection
+from anki.collection import Collection, SearchNode
 from anki.consts import QUEUE_TYPE_NEW, QUEUE_TYPE_REV, QUEUE_TYPE_SUSPENDED
 from anki.utils import ids2str
 
@@ -26,6 +26,7 @@ MAX_DAYS = 366
 MIN_YEAR, MAX_YEAR = 2000, 2999
 MAX_HARD = 10
 MAX_FAILED = 20
+MAX_FORECAST_DAYS = 30
 _REVIEW = 1  # revlog.type of an answer to a review card
 _AGAIN = 1  # revlog.ease
 _RATINGS = {"again": _AGAIN, "hard": 2, "good": 3, "easy": 4}  # revlog.ease
@@ -65,6 +66,50 @@ def _retention(rows: list[_Answer]) -> float | None:
     if not answers:
         return None
     return round(sum(ease != _AGAIN for ease in answers) / len(answers), 3)
+
+
+def _sources(
+    col: Collection, card_ids: Iterable[int]
+) -> tuple[dict[int, str], dict[int, str]]:
+    """Deck name and note type name of each card."""
+    deck_of, note_type_of = {}, {}
+    for card_id, deck_id, note_type_id in col.db.execute(
+        # A card in a filtered deck still belongs to the deck in odid.
+        "select c.id, case when c.odid then c.odid else c.did end, n.mid "
+        "from cards c join notes n on n.id = c.nid "
+        f"where c.id in {ids2str(card_ids)}"
+    ):
+        deck_of[card_id] = col.decks.name(deck_id)
+        note_type_of[card_id] = col.models.get(note_type_id)["name"]
+    return deck_of, note_type_of
+
+
+def _grouped(rows: list[_Answer], key: str, name_of: dict[int, str]) -> list[dict]:
+    """Reviews and retention per name of the answered card, most reviews first."""
+    groups: dict[str, list[_Answer]] = {}
+    for row in rows:
+        groups.setdefault(name_of[row.card_id], []).append(row)
+    return [
+        {key: name, "reviews": len(group), "retention": _retention(group)}
+        for name, group in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0]))
+    ]
+
+
+def _mature(
+    col: Collection, settings: Settings, card_ids: Iterable[int], moment: int
+) -> int:
+    """Notes with a not suspended card that was mature at the moment (ms)."""
+    return col.db.scalar(
+        f"select count(distinct nid) from cards where id in {ids2str(card_ids)} "
+        "and queue != ? and "
+        # The interval set by the last answer before the moment. A negative one
+        # is in seconds (learning), so it never counts.
+        "(select ivl from revlog where cid = cards.id and id < ? "
+        "and ease between 1 and 4 order by id desc limit 1) >= ?",
+        QUEUE_TYPE_SUSPENDED,
+        moment,
+        settings.mature_ivl,
+    )
 
 
 def _phrase(col: Collection, settings: Settings, note_id: int) -> dict:
@@ -119,10 +164,11 @@ def week_stats(col: Collection, settings: Settings, start: dt.date, end: dt.date
     current = answers(starts[0], starts[-1])
     previous = answers(previous_start, starts[0])
 
-    per_day = {(start + dt.timedelta(days=i)).isoformat(): 0 for i in range(days)}
-    names = list(per_day)
+    names = [(start + dt.timedelta(days=i)).isoformat() for i in range(days)]
+    by_day: dict[str, list[_Answer]] = {name: [] for name in names}
     for row in current:
-        per_day[names[bisect.bisect_right(starts, row.at) - 1]] += 1
+        by_day[names[bisect.bisect_right(starts, row.at) - 1]].append(row)
+    deck_of, note_type_of = _sources(col, {row.card_id for row in current})
 
     eases = Counter(row.ease for row in current)
     young = [row for row in current if row.last_ivl < settings.mature_ivl]
@@ -142,9 +188,10 @@ def week_stats(col: Collection, settings: Settings, start: dt.date, end: dt.date
 
     return {
         "reviews": len(current),
-        "per_day": per_day,
+        "per_day": {name: len(rows) for name, rows in by_day.items()},
         "avg": round(len(current) / days, 1),
         "minutes": _minutes(current),
+        "minutes_per_day": {name: _minutes(rows) for name, rows in by_day.items()},
         "retention": _retention(current),
         "retention_young": _retention(young),
         "retention_mature": _retention(mature),
@@ -155,13 +202,59 @@ def week_stats(col: Collection, settings: Settings, start: dt.date, end: dt.date
             "retention": _retention(previous),
         },
         "added": len(added),
+        "mature": {
+            "start": _mature(col, settings, note_of, starts[0]),
+            "end": _mature(col, settings, note_of, starts[-1]),
+        },
+        "by_deck": _grouped(current, "deck", deck_of),
+        "by_note_type": _grouped(current, "note_type", note_type_of),
         "hard": _hard(col, settings, note_of),
         "failed_this_week": [_phrase(col, settings, n) for n in failed],
     }
 
 
-def today_status(col: Collection, settings: Settings) -> dict:
-    """What the collection holds for today."""
+def _studied(col: Collection, scope: str, today: dt.date, rollover: int) -> dict:
+    """Today's answers on the cards in scope that are not suspended or buried."""
+    since, until = _day_starts(today, 1, rollover)
+    # Suspended and buried queues are negative.
+    active = f"(select id from cards where id in {scope} and queue >= 0)"
+    reviews, millis = col.db.first(
+        "select count(), coalesce(sum(time), 0) from revlog "
+        f"where cid in {active} and id >= ? and id < ? and ease between 1 and 4",
+        since,
+        until,
+    )
+    # Cards whose first answer ever is today; type 4 is rescheduling.
+    new = col.db.scalar(
+        "select count() from (select min(id) as first from revlog "
+        f"where cid in {active} and ease > 0 and type != 4 group by cid) "
+        "where first >= ? and first < ?",
+        since,
+        until,
+    )
+    return {"reviews": reviews, "new": new, "minutes": round(millis / 60_000)}
+
+
+def _forecast(
+    col: Collection, settings: Settings, today: dt.date, days: int
+) -> dict[str, int]:
+    """Cards due on each of the next days after today, by the current schedule."""
+    search = col.build_search_string(
+        SearchNode(deck=settings.parent_deck), "-is:suspended"
+    )
+    # Keyed by days from today, negative for overdue cards. The days argument
+    # does not limit these keys.
+    due = col._backend.graphs(search=search, days=days).future_due.future_due
+    return {
+        (today + dt.timedelta(days=offset)).isoformat(): due.get(offset, 0)
+        for offset in range(1, days + 1)
+    }
+
+
+def today_status(col: Collection, settings: Settings, days: int = 7) -> dict:
+    """What the collection holds for today, and what falls due in the next days."""
+    if not 1 <= days <= MAX_FORECAST_DAYS:
+        raise ValidationFailed(f"days must be between 1 and {MAX_FORECAST_DAYS}")
     deck_id = cards.parent_deck_id(col, settings)
     # First: on a new day this unburies yesterday's cards, which the counts
     # below have to include. The change is not one that gets synced.
@@ -182,10 +275,11 @@ def today_status(col: Collection, settings: Settings) -> dict:
     last = col.db.scalar(
         f"select max(id) from revlog where cid in {scope} and ease between 1 and 4"
     )
-    anki_now = dt.datetime.now() - dt.timedelta(hours=_rollover(col))
+    rollover = _rollover(col)
+    today = (dt.datetime.now() - dt.timedelta(hours=rollover)).date()
 
     return {
-        "date": anki_now.date().isoformat(),
+        "date": today.isoformat(),
         "queue": {
             "new": tree.new_count,
             "learning": tree.learn_count,
@@ -193,6 +287,8 @@ def today_status(col: Collection, settings: Settings) -> dict:
         },
         "overdue": overdue,
         "done": tree.learn_count == 0 and tree.review_count == 0,
+        "studied": _studied(col, scope, today, rollover),
+        "forecast": _forecast(col, settings, today, days),
         "new_waiting": new_waiting,
         "last_review": last
         and dt.datetime.fromtimestamp(last // 1000, dt.timezone.utc).isoformat(),

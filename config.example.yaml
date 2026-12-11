@@ -16,6 +16,10 @@ field_front: Front
 field_back: Back
 field_audio_text: Audio
 field_audio_file: Nagranie
+# Line under the native text on the front of a new card.
+front_prompt: Powiedz po angielsku
+# Word before the wrong sentence on a mistake card.
+wrong_label: "Nie:"
 phrase_tags:
   - slowa
   - slowo
@@ -50,3 +54,8 @@ fresh_n: 2
 failed_n: 2
 # Smallest interval, in days, of a fresh phrase; must be below mature_ivl.
 fresh_min_ivl: 7
+# Most notes one call records with ElevenLabs (a cost limit), at least 1.
+# The ELEVENLABS_* settings come from the environment only (see .env.example):
+# voice, model and speed must be the same strings as an earlier tool used for its
+# recordings to be reused, and changing any of them gives new file names.
+max_audio_per_call: 30
