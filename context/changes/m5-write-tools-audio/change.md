@@ -1,7 +1,7 @@
 ---
 change_id: m5-write-tools-audio
 title: Write tools and audio (plan phase 6)
-status: implemented
+status: impl_reviewed
 created: 2026-12-11
 updated: 2026-12-11
 archived_at: null
