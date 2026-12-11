@@ -7,6 +7,7 @@ import logging
 import sys
 import zoneinfo
 from collections.abc import Callable
+from functools import partial
 from typing import Annotated, TypeVar
 
 import anyio.to_thread
@@ -231,6 +232,8 @@ def create_server(
         With record_audio also audio: {recorded, failed: [{id, reason}],
         remaining} and media. remaining counts new notes beyond the per-call
         limit; record them with record_audio. The notes stay when audio fails.
+        A note changed or deleted on another device during the recording may be
+        in failed.
         media is "synced" when the files reached the sync server; otherwise
         ("skipped_not_initialised", "timeout" or "failed: reason") devices do
         not have them yet.
@@ -241,7 +244,13 @@ def create_server(
         ]
         return in_session(
             lambda col: writes.add_cards(
-                col, settings, deck, given, tts=tts, record_audio=record_audio
+                col,
+                settings,
+                deck,
+                given,
+                tts=tts,
+                record_audio=record_audio,
+                sync=partial(working_copy.resync, col),
             ),
             media=record_audio,
         )
@@ -323,7 +332,9 @@ def create_server(
         Returns {recorded, skipped, failed: [{id, reason}], remaining, media}:
         skipped notes have no audio text, remaining counts the selected notes
         beyond the limit of this call, and media is "synced" when the files
-        reached the sync server.
+        reached the sync server. A note whose audio text changed, or that was
+        deleted, on another device during the recording is in failed and is left
+        as that device had it.
 
         dry_run records and changes nothing: recorded, skipped and failed are
         empty, remaining counts every selected note, characters is what one call
@@ -331,7 +342,13 @@ def create_server(
         """
         return in_session(
             lambda col: writes.record_audio(
-                col, settings, tts, note_ids, query, dry_run
+                col,
+                settings,
+                tts,
+                note_ids,
+                query,
+                dry_run,
+                sync=partial(working_copy.resync, col),
             ),
             media=not dry_run,
         )

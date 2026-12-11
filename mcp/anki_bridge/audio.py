@@ -18,13 +18,13 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 
 # anki.collection must be imported before other anki modules.
 from anki.collection import Collection
-from anki.errors import AnkiException
+from anki.errors import AnkiException, NotFoundError
 from anki.notes import Note
 
 from .cards import html_to_text, load_notes
@@ -195,11 +195,38 @@ def characters(col: Collection, settings: Settings, note_ids: Sequence[int]) -> 
     return sum(len(text) for name, text in texts.items() if not _stored(col, name))
 
 
+def _no_field(field: str) -> str:
+    return f"the note type has no field {field!r}"
+
+
+def _attach(
+    col: Collection, settings: Settings, note_id: int, text: str, name: str
+) -> str | None:
+    """Put the recording of text into the note as it is now.
+
+    Returns why it could not, or None. Only the audio file field is set.
+    """
+    try:
+        note = col.get_note(note_id)
+    except NotFoundError:
+        return "the note was deleted while it was being recorded"
+    field = settings.field_audio_file
+    if field not in note.keys():
+        return _no_field(field)
+    if audio_text(note, settings) != text:
+        return "the audio text changed while it was being recorded; record it again"
+    if note[field] != (sound := f"[sound:{name}]"):
+        note[field] = sound
+        col.update_note(note)
+    return None
+
+
 def record(
     col: Collection,
     settings: Settings,
     tts: TextToSpeech,
     note_ids: Sequence[int],
+    sync: Callable[[], object] | None = None,
 ) -> dict:
     """Record the audio text of every given note into its audio file field.
 
@@ -210,13 +237,22 @@ def record(
     too (HTTP 401, 402 or 404, or no answer from the API) fails the rest of the
     notes with the same reason, without further requests.
 
-    Writes media files: call it in a session(media=True).
+    The requests are slow, and saving a note read before them would undo what
+    another device changed meanwhile. So all files are made and stored first,
+    with no note changed. Then sync is called, to bring such changes in, and each
+    note is read again: its audio file field is set only if its audio text is
+    still the recorded one. A note whose text changed, or that was deleted, is in
+    failed; the file stays in the media folder.
+
+    Writes media files: call it in a session(media=True), with the working
+    copy's resync as sync.
     """
     # One at a time: load_notes caps the length of a list, record does not.
     notes = [load_notes(col, [note_id])[0] for note_id in dict.fromkeys(note_ids)]
     field = settings.field_audio_file
 
-    recorded, skipped, failed = [], [], []
+    skipped, failed = [], []
+    stored: list[tuple[int, str, str]] = []  # (note id, text, file name)
     stopped = None
     for note in notes:
         if stopped is not None:
@@ -228,8 +264,7 @@ def record(
             continue
         # Checked first: audio with nowhere to go is not worth paying for.
         if field not in note.keys():
-            reason = f"the note type has no field {field!r}"
-            failed.append({"id": note.id, "reason": reason})
+            failed.append({"id": note.id, "reason": _no_field(field)})
             continue
 
         name = _name_for(settings, text)
@@ -248,8 +283,15 @@ def record(
             failed.append({"id": note.id, "reason": "cannot store the audio file"})
             continue
 
-        if note[field] != (sound := f"[sound:{name}]"):
-            note[field] = sound
-            col.update_note(note)
-        recorded.append(note.id)
+        stored.append((note.id, text, name))
+
+    # The notes read above may be out of date by now: only their ids are used.
+    if stored and sync is not None:
+        sync()
+    recorded = []
+    for note_id, text, name in stored:
+        if reason := _attach(col, settings, note_id, text, name):
+            failed.append({"id": note_id, "reason": reason})
+        else:
+            recorded.append(note_id)
     return {"recorded": recorded, "skipped": skipped, "failed": failed}

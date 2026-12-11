@@ -264,6 +264,56 @@ def test_a_write_session_that_cannot_sync_back_fails(
             stoppable_sync_server.stop()
 
 
+# What a failed sync says about changes that are saved but not synced.
+
+SAVED = "the change is saved .* do not repeat the operation"
+
+
+def test_a_failed_sync_back_says_the_change_is_saved(
+    tmp_path, stoppable_sync_server, desktop
+):
+    working = copy_of(tmp_path / "copy", stoppable_sync_server.url)
+    working.sync_now()
+
+    with pytest.raises(SyncFailed, match=f"cannot reach .*{SAVED}") as error:
+        with working.session() as col:
+            col.set_config("synthetic", True)
+            stoppable_sync_server.stop()
+
+    assert error.value.code == "sync_failed"
+    col = Collection(str(tmp_path / "copy" / "collection.anki2"))
+    try:
+        assert col.get_config("synthetic") is True
+    finally:
+        col.close()
+
+    # The next call does nothing: its first sync fails, so it claims nothing.
+    with pytest.raises(SyncFailed) as error:
+        with working.session():
+            pytest.fail("the operation must not run")
+    assert str(error.value) == "cannot reach the sync server"
+
+
+@pytest.mark.parametrize("changed", [True, False], ids=["changed", "unchanged"])
+def test_a_failed_resync_claims_only_a_change_that_was_made(
+    tmp_path, stoppable_sync_server, desktop, changed
+):
+    working = copy_of(tmp_path / "copy", stoppable_sync_server.url)
+    working.sync_now()
+
+    with pytest.raises(SyncFailed) as error:
+        with working.session() as col:
+            if changed:
+                col.set_config("synthetic", True)
+            stoppable_sync_server.stop()
+            working.resync(col)
+
+    message = str(error.value)
+    assert message.startswith("cannot reach the sync server")
+    assert ("the change is saved" in message) is changed
+    assert ("do not repeat" in message) is changed
+
+
 def test_the_file_lock_blocks_a_second_copy(
     tmp_path, sync_server, desktop, monkeypatch
 ):

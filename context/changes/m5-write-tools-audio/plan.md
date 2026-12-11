@@ -34,7 +34,7 @@ Verify with `scripts/test.sh` and the manual checks in phase 5.
 - `col.media.check()` is not a guard (its `missing` means "referenced but not on disk", and it edits notes). The guard is a read-only `select fname from media where csum is not null` on `collection.media.db2` compared with the folder.
 - `unsuspend_cards` returns no count (`anki/scheduler/base.py:140`).
 - `col._backend.graphs(search=..., days=N).future_due` gives the forecast per day offset; SQL on `due` mixes units by queue.
-- The umbrella's routine sends Friday alternatives as a key phrase plus a "zamiast: …" note, so the key-phrase-and-note combination is needed, not hypothetical.
+- A key phrase together with a note (e.g. "zamiast: …") is a common input, so the key-phrase-and-note combination is needed, not hypothetical.
 - Test fixtures always write `revlog.ivl = 1` (`tests/conftest.py:101`).
 
 ## What We're NOT Doing
@@ -480,8 +480,8 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [ ] 5.1 CI is green on the pull request and on `main` after the merge
-- [x] 5.2 All tests pass: `scripts/test.sh`
+- [x] 5.1 CI is green on the pull request and on `main` after the merge — 02f5c2a
+- [x] 5.2 All tests pass: `scripts/test.sh` — 02f5c2a
 
 #### Manual
 

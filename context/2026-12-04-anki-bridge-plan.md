@@ -14,9 +14,9 @@
 
 Make an Anki collection available to Claude **without Anki running on a desktop computer**, so the integration can be fully automated:
 
-- a scheduled Claude task prepares "today's phrases" from the collection every morning,
+- a scheduled Claude task can prepare "today's phrases" from the collection,
 - after a voice conversation on the phone, Claude adds cards straight to Anki (with duplicate check and ElevenLabs audio), with no file export or import,
-- once a week Claude writes a summary of the week's reviews.
+- Claude can summarise the reviews of a date range.
 
 ## Starting point (the thing we replace)
 
@@ -78,7 +78,7 @@ claude.ai connector ──► MCP_HOST_NAME ──► anki-mcp :8000
                          results returned to Claude
 ```
 
-Every MCP operation: take the lock → sync from `anki-sync` → do the work → sync back, only if something changed → release. One operation at a time; the lock is a thread lock plus a file lock in the data directory, so it also holds against a second process on the same volume, and a call that cannot get it in 60 s fails with `busy`. A read that changed nothing does not sync back, so it cannot fail after it succeeded. A failed operation syncs nothing back.
+Every MCP operation: take the lock → sync from `anki-sync` → do the work → sync back, only if something changed → release. One operation at a time; the lock is a thread lock plus a file lock in the data directory, so it also holds against a second process on the same volume, and a call that cannot get it in 60 s fails with `busy`. A read that changed nothing does not sync back, so it cannot fail after it succeeded. A failed operation does not sync back, but nothing is rolled back either: what it had already changed stays in the working copy and goes out with the next call's first sync. A recording call also syncs once more in the middle (see "Audio and media"), so what it had written by then may be on the server already. When one of these later syncs fails while the working copy holds a change this call made, the `sync_failed` message says that the change is saved, will sync with the next call and must not be repeated.
 
 Media is synced only by the calls that write it (`add_cards` with `record_audio`, `record_audio` without `dry_run`) and by `sync_now`, and only after a one-off first download has finished on the working copy. Read tools and startup never sync media (see "Audio and media").
 
@@ -111,7 +111,7 @@ Media is synced only by the calls that write it (`add_cards` with `record_audio`
 
 The defaults match the author's collection; all of them are config values.
 
-- `PARENT_DECK=Angielski`, subdecks for words, conversation cards and weekly phrases.
+- `PARENT_DECK=Angielski`, subdecks for words and sentence cards.
 - Note type `Basic + Audio`, fields: `Front` (native language + hint), `Back` (English + note), `Audio` (plain English text for TTS/ElevenLabs), `Nagranie` (`[sound:el_<hash>.mp3]`, empty until recorded). Configured as `FIELD_FRONT`, `FIELD_BACK`, `FIELD_AUDIO_TEXT`, `FIELD_AUDIO_FILE`.
 - Cloze note type `Luka + Audio` for a mistake in one small word (a preposition, an article, a verb ending), fields: `Tekst` (the sentence with the word as `{{c1::word}}`), `Podpowiedz` (short native-language meaning), `Audio`, `Nagranie` (the same audio fields as above). Configured as `CLOZE_NOTE_TYPE`, `CLOZE_FIELD_TEXT`, `CLOZE_FIELD_HINT`.
 - Front HTML: `<native sentence or meaning><br><small style='color:#888'>{FRONT_PROMPT}</small>`, optionally followed by a hint on a new line in brackets, small and grey, e.g. `<br><span style='color:#888;font-size:0.7em'>(użyj: make sure)</span>`.
@@ -166,6 +166,7 @@ Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `matur
 
 - Settings, from the environment only: `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL` (default `eleven_v4`), `ELEVENLABS_SPEED` (default `1.0`; the string as written goes into the file name). `MAX_AUDIO_PER_CALL` is part of the collection model. Without the key or the voice id audio is not configured: `add_cards` with `record_audio` and `record_audio` without `dry_run` fail with `validation_error` before anything is written.
 - A recording is the plain text of the audio text field, named as in "Reading cards"; a note without that text is skipped, and a file that is already in the media folder is reused without an API call. A failure is reported per note and takes nothing back; a failure that every following note would hit too (a rejected key, missing credits or an unknown voice: HTTP 401, 402, 404; or no answer at all: a connection failure or timeout) fails the rest of the batch too. The API key is never logged or returned.
+- Order of a recording call: first all audio files are made and stored, with no note changed (the requests are slow). Then the working copy syncs again (for `add_cards` this uploads the new notes), each note is read again, and only its audio file field is set, only if its audio text is still the recorded one; then the call syncs back. A note whose text changed or that was deleted meanwhile is in `failed`. So an edit synced from a device during the recording is not overwritten.
 - `media` is `synced`, `skipped_not_initialised`, `timeout` or `failed: <reason>`. Media syncs after the collection, so a failure or timeout (120 s) is reported, not raised: the notes exist, and the files wait for the next media sync.
 - The first download is a one-off command, `python -m anki_bridge.media_sync` (`docs/operations.md`), run again after the working copy volume is wiped.
 - Guard: no media sync starts while the working copy's media database lists a file that is missing or empty, or cannot be read, because that sync would delete the file on every device. A call that writes media then fails with `sync_failed` before writing anything; `sync_now` reports it in `media`.
@@ -201,7 +202,7 @@ Fields that come in phase 6, not phase 2: `week_stats` `minutes_per_day`, `matur
 
 ### `today_status` rules
 
-What the collection says about today, for a morning check without the user present.
+What the collection says about today, for an unattended check, without the user present.
 
 1. Scope: cards in `PARENT_DECK`, not suspended and not buried (`forecast`, rule 6, and `last_review`, rule 8, are the exceptions). `date` is today's Anki day (it starts at the collection's rollover hour).
 2. `queue`: what Anki would show today for `PARENT_DECK`, after today's answers and with the deck limits applied (the scheduler's counts for the deck).
@@ -273,7 +274,7 @@ Audio failures keep the notes: they are added first and recorded afterwards, and
 
 **Done when:** CI is green, images are public on GHCR, the stack starts from the images with only `.env` and an override file, and a dump from `scripts/dump-collection.sh` opens in Anki.
 
-### Phase 4. Move the real collection (30–45 minutes, weekend morning)
+### Phase 4. Move the real collection (30–45 minutes)
 
 - [ ] Before the move: the deployment runs `scripts/dump-collection.sh` every night, so real data is never on the server without a dump.
 - [ ] Desktop: File → Create Backup; also copy the profile folder.

@@ -9,7 +9,7 @@ archived_at: 2026-12-08T11:14:44Z
 
 ## Notes
 
-w bridge: faza 3 z context/2026-12-04-anki-bridge-plan.md (CI i obrazy w GHCR, scripts/deploy.sh, scripts/dump-collection.sh, docker-compose.override.example.yml, utwardzenie logowania). Wdrożenie na VPS (fazy A–B w infra) to osobny krok po scaleniu. Pytaj po polsku.
+Scope: phase 3 of `context/2026-12-04-anki-bridge-plan.md` (CI and GHCR images, `scripts/deploy.sh`, `scripts/dump-collection.sh`, `docker-compose.override.example.yml`, login hardening). Deployment to a server is a separate step after the merge.
 
 ## Deviations from the plan
 
