@@ -40,8 +40,9 @@ NOT_CONFIGURED = (
     "audio is not configured: set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID"
 )
 
-# A bad key or no credits: every further request would fail the same way.
-_FATAL_STATUSES = (401, 402)
+# A bad key, no credits or an unknown voice: every further request would fail the
+# same way.
+_FATAL_STATUSES = (401, 402, 404)
 _REASONS = {
     400: "ElevenLabs rejected the input",
     401: "ElevenLabs rejected the API key",
@@ -53,11 +54,17 @@ _REASONS = {
 
 
 class TextToSpeechError(Exception):
-    """No audio for one text. The message is safe to show to the caller."""
+    """No audio for one text. The message is safe to show to the caller.
 
-    def __init__(self, reason: str, status: int | None = None) -> None:
+    unreachable: the connection failed or timed out, so no answer was received.
+    """
+
+    def __init__(
+        self, reason: str, status: int | None = None, unreachable: bool = False
+    ) -> None:
         super().__init__(reason)
         self.status = status
+        self.unreachable = unreachable
 
 
 class TextToSpeech(Protocol):
@@ -113,7 +120,7 @@ class ElevenLabs:
             failure = _http_failure(error.code)
         except (OSError, http.client.HTTPException) as error:
             failure = TextToSpeechError(
-                f"cannot reach ElevenLabs ({type(error).__name__})"
+                f"cannot reach ElevenLabs ({type(error).__name__})", unreachable=True
             )
         except Exception as error:
             # For example a ValueError that quotes the API key header.
@@ -199,7 +206,9 @@ def record(
     Returns {recorded: [id], skipped: [id], failed: [{id, reason}]}; skipped
     notes have no text. A filled audio file field is replaced, so the caller
     selects the notes and limits their number. An unknown id raises NotFound
-    before anything is recorded.
+    before anything is recorded. A failure that every following note would hit
+    too (HTTP 401, 402 or 404, or no answer from the API) fails the rest of the
+    notes with the same reason, without further requests.
 
     Writes media files: call it in a session(media=True).
     """
@@ -231,7 +240,7 @@ def record(
         except TextToSpeechError as error:
             logger.warning("no audio: %s", error)
             failed.append({"id": note.id, "reason": str(error)})
-            if error.status in _FATAL_STATUSES:
+            if error.unreachable or error.status in _FATAL_STATUSES:
                 stopped = str(error)
             continue
         except (AnkiException, OSError) as error:

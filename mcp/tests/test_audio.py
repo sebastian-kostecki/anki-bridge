@@ -16,8 +16,10 @@ from pathlib import Path
 
 import pytest
 
+from anki_bridge import audio
 from anki_bridge.audio import (
     ElevenLabs,
+    TextToSpeech,
     TextToSpeechError,
     file_name,
     from_settings,
@@ -376,23 +378,24 @@ def test_add_cards_without_record_audio_records_nothing(col, deck, settings):
 # Failures
 
 
-def test_one_failed_recording_leaves_the_others(col, deck, settings):
+@pytest.mark.parametrize("status", [400, 422, 429, 500, 503])
+def test_one_failed_recording_leaves_the_others(col, deck, settings, status):
     ids = [spoken(deck, f"Sentence {n}.") for n in range(3)]
-    tts = FakeTTS({"Sentence 1.": 429})
+    tts = FakeTTS({"Sentence 1.": status})
 
     result = record_audio(col, settings, tts)
 
     assert result == {
         "recorded": [ids[0], ids[2]],
         "skipped": [],
-        "failed": [{"id": ids[1], "reason": "synthetic failure (HTTP 429)"}],
+        "failed": [{"id": ids[1], "reason": f"synthetic failure (HTTP {status})"}],
         "remaining": 0,
     }
     assert recording(col, ids[1]) == ""
 
 
-@pytest.mark.parametrize("status", [401, 402])
-def test_a_bad_key_or_no_credits_stops_the_batch(col, deck, settings, status):
+@pytest.mark.parametrize("status", [401, 402, 404])
+def test_a_status_every_note_would_get_stops_the_batch(col, deck, settings, status):
     ids = [spoken(deck, f"Sentence {n}.") for n in range(4)]
     tts = FakeTTS({"Sentence 1.": status})
 
@@ -453,6 +456,9 @@ class Stub:
         self.headers: dict[str, str] = {}
         self.body = b"ID3stub"
         self.requests: list[tuple] = []  # (method, path, headers, body)
+        # "answer" or "body": go silent before the status line or inside the body.
+        self.stall = ""
+        self.released = threading.Event()  # ends a silence
 
 
 @pytest.fixture
@@ -467,11 +473,18 @@ def stub(monkeypatch):
             length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(length)
             stub.requests.append((self.command, self.path, self.headers, body))
+            if stub.stall == "answer":
+                stub.released.wait()
+                return
             self.send_response(stub.status)
             for name, value in stub.headers.items():
                 self.send_header(name, value)
             self.send_header("Content-Length", str(len(stub.body)))
             self.end_headers()
+            if stub.stall == "body":
+                self.wfile.write(stub.body[:1])
+                stub.released.wait()
+                return
             self.wfile.write(stub.body)
 
         do_GET = do_POST
@@ -484,6 +497,7 @@ def stub(monkeypatch):
     thread.start()
     stub.url = f"http://127.0.0.1:{server.server_address[1]}"
     yield stub
+    stub.released.set()
     server.shutdown()
     server.server_close()
 
@@ -572,6 +586,57 @@ def test_an_unreachable_api():
 
     assert str(error).startswith("cannot reach ElevenLabs")
     assert error.status is None
+
+
+class FirstThen:
+    """The first text gets audio; every later one goes to the given client."""
+
+    def __init__(self, later: TextToSpeech) -> None:
+        self.texts: list[str] = []
+        self._later = later
+
+    def synthesize(self, text: str) -> bytes:
+        self.texts.append(text)
+        return b"ID3first" if len(self.texts) == 1 else self._later.synthesize(text)
+
+
+@pytest.mark.parametrize(
+    ("stall", "error"),
+    [
+        pytest.param(None, "URLError", id="connection refused"),
+        pytest.param("answer", "TimeoutError", id="no answer in time"),
+        pytest.param("body", "TimeoutError", id="body stops half way"),
+    ],
+)
+def test_no_answer_from_the_api_stops_the_batch(
+    col, deck, settings, stub, monkeypatch, stall, error
+):
+    monkeypatch.setattr(audio, "TIMEOUT", 0.2)
+    stub.stall = stall
+    url = "http://127.0.0.1:1" if stall is None else stub.url
+    ids = [spoken(deck, f"Sentence {n}.") for n in range(4)]
+    tts = FirstThen(client(url))
+
+    result = record_audio(col, settings, tts)
+
+    reason = f"cannot reach ElevenLabs ({error})"
+    assert result["recorded"] == ids[:1]
+    assert result["failed"] == [{"id": i, "reason": reason} for i in ids[1:]]
+    assert tts.texts == ["Sentence 0.", "Sentence 1."]
+    assert recording(col, ids[0]).startswith("[sound:el_")
+    assert list(media_files(col).values()) == [b"ID3first"]
+    assert [recording(col, i) for i in ids[1:]] == ["", "", ""]
+
+
+def test_an_empty_answer_leaves_the_others(col, deck, settings, stub):
+    stub.body = b""
+    ids = [spoken(deck, f"Sentence {n}.") for n in range(3)]
+
+    result = record_audio(col, settings, client(stub.url))
+
+    reason = "ElevenLabs returned no audio"
+    assert result["failed"] == [{"id": i, "reason": reason} for i in ids]
+    assert len(stub.requests) == 3
 
 
 def test_a_key_that_cannot_be_sent_is_not_quoted(stub):
