@@ -8,7 +8,9 @@ collection is empty, needs a person: FullSyncRequired.
 
 The lock holds across processes (a thread lock and a file lock in the data
 directory), so the one-off media command never opens the collection while the
-server does. Nothing is synced back when nothing changed.
+server does. Nothing is synced back when nothing changed. A session that makes
+slow requests syncs once more before it writes (resync), so that it does not
+save over what other devices did meanwhile.
 
 Media is synced only by sessions that write media and by sync_now, and only
 once the one-off first download has finished on this copy. A media sync from a
@@ -77,6 +79,13 @@ _MEDIA_GUARD_MESSAGE = (
     "files that are missing or empty, or it cannot be read, and syncing could "
     "delete them on every device. Delete the anki-mcp working copy volume and "
     "run the one-off media download (python -m anki_bridge.media_sync) again."
+)
+
+# Added to the reason of a failed sync: without it the caller takes the failure
+# for "nothing happened" and does the same work again.
+_SAVED_MESSAGE = (
+    "the change is saved in the working copy but not synced yet. It will sync "
+    "with the next call: do not repeat the operation."
 )
 
 _BUSY_MESSAGE = (
@@ -177,7 +186,9 @@ class WorkingCopy:
     def session(self, media: bool = False) -> Session:
         """Sync, hand out the collection, sync back. One caller at a time.
 
-        If the body raises, nothing is synced back. Pass media=True when the
+        If the body raises, nothing is synced back. A sync back that fails
+        raises SyncFailed, which says that the change is saved: it stays in the
+        working copy and goes out with the next call. Pass media=True when the
         body writes media files: the session then refuses to start (SyncFailed)
         if a media sync would be unsafe, syncs media after the collection, and
         reports how that went in the returned object's media attribute:
@@ -190,6 +201,18 @@ class WorkingCopy:
         Raises Busy when the lock is not free within LOCK_TIMEOUT.
         """
         return Session(self, media)
+
+    def resync(self, col: Collection) -> None:
+        """Sync in the middle of a session, with the collection it handed out.
+
+        For a body that waited for something slow and is about to change notes.
+        What is unsynced goes out, even if the body fails later, and what other
+        devices did comes in: after a schema change elsewhere that is a full
+        download. Read notes, note types and decks again afterwards. Media is
+        left to the end of the session. Raises SyncFailed, which says so when
+        a change is saved but not synced, or FullSyncRequired.
+        """
+        self._sync_changes(col)
 
     def sync_now(self) -> dict:
         """Sync the collection and, once initialised, media."""
@@ -245,7 +268,7 @@ class WorkingCopy:
                 initialised = self._media_initialised()
             yield col
             if col.db.scalar("select mod != ls from col"):
-                self._sync(col)
+                self._sync_changes(col)
             if media:
                 session.media = (
                     self._guarded_media_sync(col)
@@ -287,6 +310,17 @@ class WorkingCopy:
                 self._full_download(col)
                 return DOWNLOADED
         raise FullSyncRequired(_FULL_SYNC_MESSAGE)
+
+    def _sync_changes(self, col: Collection) -> None:
+        """_sync after the session's first one: a failure says what is saved."""
+        try:
+            self._sync(col)
+        except SyncFailed as error:
+            # The first sync left nothing unsynced, so this call made the change.
+            # Unburying, which reads do too, does not move mod.
+            if col.db.scalar("select mod != ls from col"):
+                raise SyncFailed(f"{error}; {_SAVED_MESSAGE}") from error
+            raise
 
     def _media_initialised(self) -> bool:
         """True once the first download finished and its database is there."""

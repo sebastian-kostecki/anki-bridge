@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 # anki.collection must be imported before other anki modules.
 from anki.collection import Collection
@@ -98,6 +98,7 @@ def add_cards(
     *,
     tts: audio.TextToSpeech | None = None,
     record_audio: bool = False,
+    sync: Callable[[], object] | None = None,
 ) -> dict:
     """Add the cards that are not in the collection yet, in the given order.
 
@@ -107,7 +108,9 @@ def add_cards(
 
     With record_audio, the first max_audio_per_call new notes are recorded and
     the result also has audio: {recorded, failed, remaining}. Call it then in a
-    session(media=True). Without a tts client nothing is added.
+    session(media=True), with the working copy's resync as sync (see
+    audio.record): the new notes are uploaded before their audio file field is
+    set. Without a tts client nothing is added.
     """
     if record_audio and tts is None:
         raise ValidationFailed(audio.NOT_CONFIGURED)
@@ -137,7 +140,7 @@ def add_cards(
 
     if record_audio:
         batch = added[: settings.max_audio_per_call]
-        outcome = audio.record(col, settings, tts, batch)
+        outcome = audio.record(col, settings, tts, batch, sync)
         result["audio"] = {
             "recorded": outcome["recorded"],
             "failed": outcome["failed"],
@@ -299,6 +302,7 @@ def record_audio(
     note_ids: Sequence[int] | None = None,
     query: str | None = None,
     dry_run: bool = False,
+    sync: Callable[[], object] | None = None,
 ) -> dict:
     """Record at most max_audio_per_call notes.
 
@@ -310,7 +314,8 @@ def record_audio(
     remaining then counts every selected note, and characters is what the same
     call without dry_run would send to the API.
 
-    Unless it is a dry run, call it in a session(media=True).
+    Unless it is a dry run, call it in a session(media=True), with the working
+    copy's resync as sync (see audio.record).
     """
     if note_ids is not None and query is not None:
         raise ValidationFailed("pass note_ids or query, not both")
@@ -331,5 +336,5 @@ def record_audio(
             "remaining": len(selected),
             "characters": audio.characters(col, settings, batch),
         }
-    outcome = audio.record(col, settings, tts, batch)
+    outcome = audio.record(col, settings, tts, batch, sync)
     return {**outcome, "remaining": len(selected) - len(batch)}

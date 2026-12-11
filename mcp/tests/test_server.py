@@ -6,6 +6,9 @@ import asyncio
 from pathlib import Path
 
 import pytest
+
+# anki.collection must be imported before other anki modules.
+from anki.collection import Collection
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth.auth import AccessToken
@@ -401,3 +404,203 @@ def test_the_client_comes_from_the_settings(
     call(make_server(tmp_path, sync_server), "record_audio", {})
 
     assert tts.texts == ["Make sure."]
+
+
+# What other devices do while a recording call waits for the audio.
+
+
+class MeanwhileTTS(FakeTTS):
+    """Does something else once, while the first text is being synthesized."""
+
+    def __init__(self, meanwhile) -> None:
+        super().__init__()
+        self._meanwhile = meanwhile
+
+    def synthesize(self, text: str) -> bytes:
+        if not self.texts:
+            self._meanwhile()
+        return super().synthesize(text)
+
+
+def edit_on(desktop: Desktop, note_id: int, field: str, value: str) -> None:
+    """Change a field and add a tag on the other device, and sync it."""
+    note = desktop.col.get_note(note_id)
+    note[field] = value
+    note.tags.append("edited")
+    desktop.col.update_note(note)
+    desktop.sync()
+
+
+def initialise_media(tmp_path, url: str) -> None:
+    WorkingCopy(tmp_path / "copy", url, SYNC_USER, SYNC_PASSWORD).first_media_sync()
+
+
+def test_an_edit_synced_while_recording_survives(tmp_path, sync_server, library):
+    desktop, note_id = library
+    initialise_media(tmp_path, sync_server)
+    tts = MeanwhileTTS(lambda: edit_on(desktop, note_id, "Back", "<b>fixed</b>"))
+    server = make_server(tmp_path, sync_server, tts=tts)
+
+    result = call(server, "record_audio", {})
+
+    assert result["recorded"] == [note_id]
+    assert result["failed"] == []
+    assert result["media"] == "synced"
+    desktop.sync()
+    note = desktop.col.get_note(note_id)
+    assert note["Back"] == "<b>fixed</b>"
+    assert "edited" in note.tags
+    name = note["Nagranie"].removeprefix("[sound:").removesuffix("]")
+    assert (Path(desktop.col.media.dir()) / name).is_file()
+
+
+def test_an_audio_text_changed_while_recording_is_not_overwritten(
+    tmp_path, sync_server, library
+):
+    desktop, note_id = library
+    tts = MeanwhileTTS(lambda: edit_on(desktop, note_id, "Audio", "Be sure."))
+    server = make_server(tmp_path, sync_server, tts=tts)
+
+    result = call(server, "record_audio", {})
+
+    assert result["recorded"] == []
+    (failure,) = result["failed"]
+    assert failure["id"] == note_id
+    assert "audio text changed" in failure["reason"]
+    desktop.sync()
+    note = desktop.col.get_note(note_id)
+    assert (note["Audio"], note["Nagranie"]) == ("Be sure.", "")
+    assert "edited" in note.tags
+
+    # A later run records the new text.
+    assert call(server, "record_audio", {})["recorded"] == [note_id]
+    assert tts.texts == ["Make sure.", "Be sure."]
+
+
+def test_a_note_deleted_while_recording_is_reported(tmp_path, sync_server, library):
+    desktop, note_id = library
+
+    def delete() -> None:
+        desktop.col.remove_notes([note_id])
+        desktop.sync()
+
+    server = make_server(tmp_path, sync_server, tts=MeanwhileTTS(delete))
+
+    result = call(server, "record_audio", {})
+
+    assert result["recorded"] == []
+    (failure,) = result["failed"]
+    assert failure["id"] == note_id
+    assert "deleted" in failure["reason"]
+    assert call(server, "search_notes", {"query": ""})["total"] == 0
+    desktop.sync()
+    assert desktop.col.note_count() == 0
+
+
+def test_a_schema_change_synced_while_recording_is_downloaded(
+    tmp_path, sync_server, library
+):
+    desktop, note_id = library
+    initialise_media(tmp_path, sync_server)
+
+    def change() -> None:
+        desktop.change_schema()
+        edit_on(desktop, note_id, "Back", "<b>fixed</b>")
+
+    server = make_server(tmp_path, sync_server, tts=MeanwhileTTS(change))
+
+    result = call(server, "record_audio", {})
+
+    assert result["recorded"] == [note_id]
+    assert result["media"] == "synced"
+    desktop.sync()
+    note = desktop.col.get_note(note_id)
+    assert note["Back"] == "<b>fixed</b>"
+    name = note["Nagranie"].removeprefix("[sound:").removesuffix("]")
+    assert (Path(desktop.col.media.dir()) / name).is_file()
+
+
+def test_add_cards_keeps_an_edit_synced_while_recording(
+    tmp_path, sync_server, library
+):
+    desktop, note_id = library
+    tts = MeanwhileTTS(lambda: edit_on(desktop, note_id, "Back", "<b>fixed</b>"))
+    server = make_server(tmp_path, sync_server, tts=tts)
+
+    result = call(server, "add_cards", NEW_CARD)
+
+    (added,) = result["added"]
+    assert result["audio"] == {"recorded": [added], "failed": [], "remaining": 0}
+    desktop.sync()
+    assert desktop.col.get_note(note_id)["Back"] == "<b>fixed</b>"
+    assert desktop.col.get_note(added)["Nagranie"].startswith("[sound:el_")
+
+
+def test_no_note_changes_when_the_sync_before_attaching_fails(
+    tmp_path, stoppable_sync_server, library
+):
+    _, note_id = library
+    server = make_server(
+        tmp_path,
+        stoppable_sync_server.url,
+        tts=MeanwhileTTS(stoppable_sync_server.stop),
+    )
+
+    with pytest.raises(ToolError, match="^sync_failed: ") as error:
+        call(server, "record_audio", {})
+
+    # Nothing in the collection changed, so the call may be repeated.
+    assert "saved" not in str(error.value)
+    assert "do not repeat" not in str(error.value)
+    col = Collection(str(tmp_path / "copy" / "collection.anki2"))
+    try:
+        assert col.get_note(note_id)["Nagranie"] == ""
+        # The audio is kept: a repeat does not pay for it again.
+        assert len(list(Path(col.media.dir()).glob("el_*.mp3"))) == 1
+    finally:
+        col.close()
+
+
+SAVED = "^sync_failed: .*the change is saved .* do not repeat the operation"
+
+
+def test_added_cards_are_reported_saved_when_the_sync_before_attaching_fails(
+    tmp_path, stoppable_sync_server, library
+):
+    server = make_server(
+        tmp_path,
+        stoppable_sync_server.url,
+        tts=MeanwhileTTS(stoppable_sync_server.stop),
+    )
+
+    with pytest.raises(ToolError, match=SAVED):
+        call(server, "add_cards", NEW_CARD)
+
+    col = Collection(str(tmp_path / "copy" / "collection.anki2"))
+    try:
+        assert col.note_count() == 2
+    finally:
+        col.close()
+
+
+def test_a_recording_is_reported_saved_when_the_sync_back_fails(
+    tmp_path, stoppable_sync_server, library, monkeypatch
+):
+    _, note_id = library
+    resync = WorkingCopy.resync
+
+    def resync_then_stop(self, col):
+        resync(self, col)
+        stoppable_sync_server.stop()
+
+    monkeypatch.setattr(WorkingCopy, "resync", resync_then_stop)
+    server = make_server(tmp_path, stoppable_sync_server.url, tts=FakeTTS())
+
+    with pytest.raises(ToolError, match=SAVED):
+        call(server, "record_audio", {})
+
+    col = Collection(str(tmp_path / "copy" / "collection.anki2"))
+    try:
+        assert col.get_note(note_id)["Nagranie"].startswith("[sound:el_")
+    finally:
+        col.close()
