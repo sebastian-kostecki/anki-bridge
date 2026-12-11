@@ -34,6 +34,20 @@ TOOLS = {
     "today_status",
     "find_similar",
     "sync_now",
+    "add_cards",
+    "update_note",
+    "suspend",
+    "unsuspend",
+    "add_tags",
+    "remove_tags",
+}
+WRITE_TOOLS = {
+    "add_cards",
+    "update_note",
+    "suspend",
+    "unsuspend",
+    "add_tags",
+    "remove_tags",
 }
 
 
@@ -179,13 +193,22 @@ def list_tools(server: FastMCP):
     return asyncio.run(run())
 
 
-def test_exactly_the_read_tools_are_exposed(tmp_path):
+def test_exactly_the_read_and_write_tools_are_exposed(tmp_path):
     tools = {t.name: t for t in list_tools(make_server(tmp_path, "http://x.invalid/"))}
 
     assert set(tools) == TOOLS
+    assert not [n for n in tools if "delete" in n or "remove_note" in n]
     assert set(tools["week_stats"].input_schema["properties"]) == {"from", "to"}
     assert not tools["today_status"].input_schema.get("properties")
     assert tools["today_status"].annotations.read_only_hint is True
+    assert set(tools["update_note"].input_schema["properties"]) == {"id", "fields"}
+    for name in TOOLS - WRITE_TOOLS - {"sync_now"}:
+        assert tools[name].annotations.read_only_hint is True, name
+    for name in WRITE_TOOLS:
+        annotations = tools[name].annotations
+        assert annotations.read_only_hint is False, name
+        assert annotations.destructive_hint is (name == "update_note"), name
+        assert annotations.open_world_hint is False, name
 
 
 def test_tools_sync_first(tmp_path, sync_server):
@@ -202,6 +225,19 @@ def test_tools_sync_first(tmp_path, sync_server):
         ("search_notes", {"query": "", "limit": 500}, "validation_error"),
         ("week_stats", {"from": "2026-01-01", "to": "2026-01-07"}, "not_found"),
         ("today_status", {}, "not_found"),
+        (
+            "add_cards",
+            {
+                "deck": "Angielski",
+                "cards": [{"native": "dom", "en": "house", "note": "n", "tags": ["t"]}],
+            },
+            "not_found",
+        ),
+        ("update_note", {"id": 1, "fields": {"back": "x"}}, "not_found"),
+        ("suspend", {"note_ids": []}, "validation_error"),
+        ("unsuspend", {"note_ids": [1]}, "not_found"),
+        ("add_tags", {"note_ids": [1], "tags": ["two words"]}, "validation_error"),
+        ("remove_tags", {"note_ids": [1], "tags": ["a"]}, "not_found"),
     ],
 )
 def test_errors_start_with_their_code(tmp_path, sync_server, tool, arguments, code):

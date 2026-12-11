@@ -16,6 +16,10 @@ field_front: Front
 field_back: Back
 field_audio_text: Audio
 field_audio_file: Nagranie
+# Line under the native text on the front of a new card.
+front_prompt: Powiedz po angielsku
+# Word before the wrong sentence on a mistake card.
+wrong_label: "Nie:"
 phrase_tags:
   - slowa
   - slowo

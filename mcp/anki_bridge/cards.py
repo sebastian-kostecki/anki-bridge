@@ -1,10 +1,15 @@
-"""Reading cards: HTML to text, search_notes and get_notes."""
+"""Reading and writing cards: HTML to text and back, search_notes and get_notes.
+
+Every HTML shape of the collection model is written here, next to the reader.
+"""
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from html import escape
 from html.parser import HTMLParser
 
 # anki.collection must be imported before other anki modules.
@@ -17,6 +22,8 @@ from .config import Settings
 from .errors import NotFound, ValidationFailed
 
 MAX_NOTES = 100
+# Longest text of a new card field; find_similar takes no more either.
+MAX_TEXT = 500
 
 _BLOCK_TAGS = frozenset(
     "br div p li ul ol tr table hr h1 h2 h3 h4 h5 h6 blockquote".split()
@@ -27,6 +34,8 @@ _MEDIA_REFERENCE = re.compile(r"\[(?:sound|anki):[^\]]*\]")
 _BRACKETED = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 # {{c1::word}} or {{c1::word::hint}}
 _CLOZE = re.compile(r"\{\{c\d+::(.*?)(?:::.*?)?\}\}", re.DOTALL)
+# A first deletion with something in it.
+_FIRST_CLOZE = re.compile(r"\{\{c1::(?!::|\s*\}\}).+?\}\}", re.DOTALL)
 
 
 class _TextExtractor(HTMLParser):
@@ -270,8 +279,8 @@ def search_notes(
     return {"total": len(note_ids), "notes": results}
 
 
-def get_notes(col: Collection, ids: Sequence[int]) -> list[dict]:
-    """Full fields (raw HTML), tags and card statistics."""
+def load_notes(col: Collection, ids: Sequence[int]) -> list[Note]:
+    """The notes of up to MAX_NOTES ids; NotFound names every unknown one."""
     if not 1 <= len(ids) <= MAX_NOTES:
         raise ValidationFailed(f"pass between 1 and {MAX_NOTES} note ids")
     # SQLite integers: anything else cannot be looked up at all.
@@ -286,7 +295,12 @@ def get_notes(col: Collection, ids: Sequence[int]) -> list[dict]:
             missing.append(note_id)
     if missing:
         raise NotFound(f"no such notes: {', '.join(map(str, missing))}")
+    return notes
 
+
+def get_notes(col: Collection, ids: Sequence[int]) -> list[dict]:
+    """Full fields (raw HTML), tags and card statistics."""
+    notes = load_notes(col, ids)
     today = col.sched.today
     states = {0: "new", 1: "learning", 2: "review", 3: "relearning"}
     return [
@@ -316,3 +330,245 @@ def get_notes(col: Collection, ids: Sequence[int]) -> list[dict]:
         }
         for note in notes
     ]
+
+
+_BASIC_KEYS = frozenset("native en hint key example wrong rule note audio tags".split())
+_CLOZE_KEYS = frozenset("cloze hint audio tags".split())
+# Which of these a basic card may have together: one entry per back variant.
+_VARIANT_KEYS = ("example", "key", "wrong", "rule", "note")
+_VARIANTS = tuple(
+    frozenset(variant.split())
+    for variant in (
+        "example",
+        "example note",
+        "key",
+        "key note",
+        "wrong",
+        "wrong rule",
+        "note",
+    )
+)
+
+
+@dataclass(frozen=True)
+class NewCard:
+    """A validated card, formatted but not yet in the collection."""
+
+    note_type: str
+    # Field name to value; the audio file field is there and empty.
+    fields: Mapping[str, str]
+    tags: tuple[str, ...]
+    # What read_note gives for the written note.
+    en: str
+    pl: str
+    # What find_similar takes: the English sentence (cloze: without the
+    # markers) and the native text.
+    sentence: str
+    native: str
+    # The phrase that must not exist yet: key.en, or en of a word card.
+    phrase: str | None
+
+
+class _Unsaved(dict):
+    """The fields of a card, as much of a Note as read_note needs."""
+
+    def __init__(self, note_type: str, fields: Mapping[str, str]) -> None:
+        super().__init__(fields)
+        self._note_type = note_type
+
+    def note_type(self) -> dict:
+        return {"name": self._note_type}
+
+
+def check_tags(tags: object) -> list[str]:
+    """The tags of a new card, or of add_tags and remove_tags."""
+    if not (
+        isinstance(tags, (list, tuple))
+        and tags
+        and all(isinstance(tag, str) and tag.split() == [tag] for tag in tags)
+    ):
+        raise ValidationFailed("tags must be a non-empty list of tags without spaces")
+    return list(tags)
+
+
+def _check_keys(card: object, allowed: frozenset[str], what: str) -> dict:
+    """The keys of an input mapping that have a value."""
+    if not isinstance(card, Mapping):
+        raise ValidationFailed(f"{what} must be an object")
+    given = {key: value for key, value in card.items() if value is not None}
+    if unknown := sorted(map(str, set(given) - allowed)):
+        raise ValidationFailed(f"{what} does not take: {', '.join(unknown)}")
+    return given
+
+
+def _check_text(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationFailed(f"{name} must be a non-empty text")
+    if len(value) > MAX_TEXT:
+        raise ValidationFailed(f"{name} takes at most {MAX_TEXT} characters")
+    # Anki stores NFC. split() also removes the field separator of its database.
+    return " ".join(unicodedata.normalize("NFC", value).split())
+
+
+def _check_phrase(text: str, name: str) -> str:
+    if not normalize_phrase(text):
+        raise ValidationFailed(f"{name} has no words")
+    return text
+
+
+def _html(text: str) -> str:
+    # Never inside an attribute, so quotes stay searchable in Anki.
+    return escape(text, quote=False)
+
+
+def build_card(card: Mapping, settings: Settings) -> NewCard:
+    """Validate one add_cards input and format it per the collection model.
+
+    The result reads back through read_note as it was given, or the card is
+    refused.
+    """
+    if isinstance(card, Mapping) and card.get("cloze") is not None:
+        return _cloze_card(card, settings)
+    return _basic_card(card, settings)
+
+
+def _basic_card(card: Mapping, settings: Settings) -> NewCard:
+    given = _check_keys(card, _BASIC_KEYS, "a basic card")
+    variant = frozenset(_VARIANT_KEYS) & given.keys()
+    if variant not in _VARIANTS:
+        raise ValidationFailed(
+            "a basic card takes one of: example (+ note), key (+ note), "
+            "wrong (+ rule), note"
+        )
+    native = _check_text(given.get("native"), "native")
+    en = _check_phrase(_check_text(given.get("en"), "en"), "en")
+    text = {
+        name: _check_text(given[name], name)
+        for name in ("hint", "example", "wrong", "rule", "note", "audio")
+        if name in given
+    }
+
+    front = (
+        f"{_html(native)}<br>"
+        f"<small style='color:#888'>{_html(settings.front_prompt)}</small>"
+    )
+    if hint := text.get("hint"):
+        front += f"<br><span style='color:#888;font-size:0.7em'>({_html(hint)})</span>"
+
+    back = f"<b>{_html(en)}</b><br><br>"
+    audio = en
+    # The reader drops separators around a bold phrase.
+    read = {"en": en.strip(" /,"), "pl": native}
+    phrase = None
+    if example := text.get("example"):
+        back += f"<i>{_html(example)}</i>"
+        phrase = en
+        stem = en.rstrip(" ,;:/")
+        ends = stem.rstrip("\"'”’»)]").endswith((".", "?", "!", "…"))
+        audio = f"{stem}{'' if ends else '.'} {example}"
+    elif "key" in given:
+        key = _check_keys(given["key"], frozenset({"en", "native"}), "key")
+        phrase = _check_phrase(_check_text(key.get("en"), "key.en"), "key.en")
+        meaning = _check_text(key.get("native"), "key.native")
+        back += f"<small><b>{_html(phrase)}</b> = {_html(meaning)}</small>"
+        read = {"en": phrase.strip(" /,"), "pl": meaning}
+    elif wrong := text.get("wrong"):
+        back += (
+            f"<span style='color:#a33'>{_html(settings.wrong_label)} "
+            f"<s>{_html(wrong)}</s></span>"
+        )
+        if rule := text.get("rule"):
+            back += f"<br><small>{_html(rule)}</small>"
+        read["wrong"] = wrong
+    else:
+        back += f"<small>{_html(text['note'])}</small>"
+    if "note" in text and variant != {"note"}:
+        back += f"<br><small>{_html(text['note'])}</small>"
+
+    fields = {
+        settings.field_front: front,
+        settings.field_back: back,
+        settings.field_audio_text: _html(text.get("audio", audio)),
+        settings.field_audio_file: "",
+    }
+    return _checked(
+        NewCard(
+            note_type=settings.note_type,
+            fields=fields,
+            tags=tuple(check_tags(given.get("tags"))),
+            en=read["en"],
+            pl=read["pl"],
+            sentence=en,
+            native=native,
+            phrase=phrase,
+        ),
+        read,
+        settings,
+    )
+
+
+def _cloze_card(card: Mapping, settings: Settings) -> NewCard:
+    given = _check_keys(card, _CLOZE_KEYS, "a cloze card")
+    _check_text(given["cloze"], "cloze")
+    cloze = unicodedata.normalize("NFC", given["cloze"]).replace("\x1f", " ")
+    cloze = cloze.replace("\r\n", "\n")  # as Anki stores it
+    if not _FIRST_CLOZE.search(cloze):
+        raise ValidationFailed("cloze must contain {{c1::...}}")
+    sentence = _check_phrase(_one_line(_CLOZE.sub(r"\1", cloze)), "cloze")
+    hint = _check_text(given.get("hint"), "hint")
+    audio = _check_text(given["audio"], "audio") if "audio" in given else sentence
+    # Kept as given, unless HTML would read a part of it as markup.
+    if _plain_line(cloze) != _one_line(cloze):
+        cloze = _html(cloze)
+
+    fields = {
+        settings.cloze_field_text: cloze,
+        settings.cloze_field_hint: _html(hint),
+        settings.field_audio_text: _html(audio),
+        settings.field_audio_file: "",
+    }
+    return _checked(
+        NewCard(
+            note_type=settings.cloze_note_type,
+            fields=fields,
+            tags=tuple(check_tags(given.get("tags"))),
+            en=audio,
+            pl=hint,
+            sentence=sentence,
+            native=hint,
+            phrase=None,
+        ),
+        {"en": audio, "pl": hint},
+        settings,
+    )
+
+
+def _checked(card: NewCard, expected: dict, settings: Settings) -> NewCard:
+    """The card, if the reader gets out of it what was put in."""
+    read = read_note(_Unsaved(card.note_type, card.fields), settings)
+    if read != expected:
+        names = ", ".join(
+            name for name in ("en", "pl", "wrong") if read.get(name) != expected.get(name)
+        )
+        raise ValidationFailed(
+            f"the card would not read back as written ({names}): bracketed text "
+            "in native counts as a hint, so put it in hint; [sound:...] and "
+            "[anki:...] are not text"
+        )
+    return card
+
+
+def new_note(col: Collection, card: NewCard) -> Note:
+    """An unsaved note holding the card; the collection does not change."""
+    notetype = col.models.by_name(card.note_type)
+    if notetype is None:
+        raise NotFound(f"note type {card.note_type!r} does not exist")
+    note = col.new_note(notetype)
+    for name, value in card.fields.items():
+        if name not in note.keys():
+            raise NotFound(
+                f"field {name!r} does not exist in note type {card.note_type!r}"
+            )
+        note[name] = value
+    note.tags = list(card.tags)
+    return note

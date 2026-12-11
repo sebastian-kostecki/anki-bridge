@@ -18,7 +18,7 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from . import cards, phrases, similar, stats
+from . import cards, phrases, similar, stats, writes
 from .auth import build_auth
 from .collection import WorkingCopy
 from .config import Settings, load_settings, missing_server_settings
@@ -26,6 +26,13 @@ from .errors import BridgeError
 
 PORT = 8000
 _READ_ONLY = {"readOnlyHint": True, "openWorldHint": False}
+_WRITE = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "openWorldHint": False,
+}
+# Replaces what was in a field.
+_OVERWRITE = _WRITE | {"destructiveHint": True}
 
 T = TypeVar("T")
 
@@ -47,10 +54,15 @@ def create_server(
         auth=auth,
         # Unexpected errors must not carry internals or card content out.
         mask_error_details=True,
-        instructions="Read access to the user's Anki collection.",
+        instructions=(
+            "Read and write access to the user's Anki collection: search and "
+            "review statistics, adding cards, changing notes, suspending and "
+            "tagging them. Nothing can be deleted; to take a note out of "
+            "reviews, suspend it."
+        ),
     )
 
-    def read(operation: Callable[[Collection], T]) -> T:
+    def in_session(operation: Callable[[Collection], T]) -> T:
         def run() -> T:
             with working_copy.session() as col:
                 return operation(col)
@@ -71,12 +83,12 @@ def create_server(
         Returns {total, notes}. total counts every match, also beyond limit,
         which is at most 100.
         """
-        return read(lambda col: cards.search_notes(col, settings, query, limit))
+        return in_session(lambda col: cards.search_notes(col, settings, query, limit))
 
     @mcp.tool(annotations=_READ_ONLY)
     def get_notes(ids: list[int]) -> list[dict]:
         """Full fields (raw HTML), tags and card statistics for up to 100 notes."""
-        return read(lambda col: cards.get_notes(col, ids))
+        return in_session(lambda col: cards.get_notes(col, ids))
 
     @mcp.tool(annotations=_READ_ONLY)
     def daily_phrases(
@@ -93,7 +105,7 @@ def create_server(
         as their "en" values. "en" is a word or an expression, not a whole
         sentence.
         """
-        return read(
+        return in_session(
             lambda col: phrases.daily_phrases(col, settings, date, n, exclude or [])
         )
 
@@ -113,7 +125,7 @@ def create_server(
         most failures first. Their items have wrong when the card shows a
         mistake.
         """
-        return read(lambda col: stats.week_stats(col, settings, from_, to))
+        return in_session(lambda col: stats.week_stats(col, settings, from_, to))
 
     @mcp.tool(annotations=_READ_ONLY)
     def today_status() -> dict:
@@ -128,7 +140,7 @@ def create_server(
         When it is old, a device has probably not synced and the other numbers
         may be incomplete.
         """
-        return read(lambda col: stats.today_status(col, settings))
+        return in_session(lambda col: stats.today_status(col, settings))
 
     @mcp.tool(annotations=_READ_ONLY)
     def find_similar(
@@ -139,9 +151,109 @@ def create_server(
         native is the optional meaning in the user's language; a close match in
         either language counts.
         """
-        return read(
+        return in_session(
             lambda col: similar.find_similar(col, settings, text, native, threshold)
         )
+
+    @mcp.tool(annotations=_WRITE)
+    def add_cards(deck: str, cards: list[dict]) -> dict:
+        """Add 1 to 50 new cards, skipping the ones the collection already has.
+
+        deck is the full name of an existing deck: the parent deck of the
+        collection or one below it (Parent::Child), not a filtered deck.
+
+        Give plain text; the card HTML is built here. Each card is one of two
+        shapes.
+
+        Basic card: native, en and tags, plus exactly one of these:
+        - example (and optionally note): a word card; en is the word or
+          expression, example a sentence using it.
+        - key: {en, native} (and optionally note): en is an English sentence,
+          key the phrase it teaches and the meaning of that phrase.
+        - wrong (and optionally rule): a mistake card; en is the correct
+          sentence, wrong the mistaken one.
+        - note: en with a remark.
+        native is the meaning or sentence in the user's language, shown on the
+        front. hint (optional) is shown under it. Bracketed text in native is
+        refused except on key cards: put it in hint.
+
+        Cloze card, for a mistake in one small word: cloze, hint and tags. cloze
+        is the English sentence with that word as a gap, for example
+        "She is good {{c1::at}} chess."; hint is a short meaning in the user's
+        language.
+
+        Both shapes take audio (optional): the text of the audio field, when it
+        should not be the default (en; word card: en and example; cloze: the
+        sentence without the gap markers). tags is a non-empty list of tags
+        without spaces. Each text takes at most 500 characters.
+
+        Returns {added, skipped}: added holds the new note ids; each skipped
+        item is {card, similar_to: [{id, score}]}, the card as given and the
+        notes that already teach it. One invalid card refuses the whole call and
+        nothing is added.
+        """
+        given = [
+            {key: value for key, value in card.items() if value is not None}
+            for card in cards
+        ]
+        return in_session(lambda col: writes.add_cards(col, settings, deck, given))
+
+    @mcp.tool(annotations=_OVERWRITE)
+    def update_note(
+        note_id: Annotated[int, Field(alias="id")], fields: dict[str, str | None]
+    ) -> dict:
+        """Overwrite the front, back and/or audio text of one note.
+
+        fields takes the keys front, back and audio. A value replaces the whole
+        field and is raw field content (HTML), so read the note with get_notes
+        first and keep the markup around what you change. For a cloze note front
+        is the cloze text, which must keep its {{c1::...}} gap, and back is the
+        hint.
+
+        When you change the English, pass audio too; for cloze notes audio is
+        the sentence en is read from. The note must still read to an English and
+        a native text, otherwise nothing is saved.
+
+        Returns the note as get_notes does, plus audio_outdated: true when the
+        audio text changed, or when front or back changed and no audio was
+        passed.
+        """
+        return in_session(
+            lambda col: writes.update_note(col, settings, note_id, fields)
+        )
+
+    @mcp.tool(annotations=_WRITE)
+    def suspend(note_ids: list[int]) -> dict:
+        """Take up to 100 notes out of reviews by suspending all their cards.
+
+        Returns {notes, cards_changed}.
+        """
+        return in_session(lambda col: writes.suspend(col, note_ids))
+
+    @mcp.tool(annotations=_WRITE)
+    def unsuspend(note_ids: list[int]) -> dict:
+        """Bring up to 100 notes back by unsuspending all their cards.
+
+        Returns {notes, cards_changed}.
+        """
+        return in_session(lambda col: writes.unsuspend(col, note_ids))
+
+    @mcp.tool(annotations=_WRITE)
+    def add_tags(note_ids: list[int], tags: list[str]) -> dict:
+        """Add tags (no spaces inside a tag) to up to 100 notes.
+
+        Returns {notes_changed}.
+        """
+        return in_session(lambda col: writes.add_tags(col, note_ids, tags))
+
+    @mcp.tool(annotations=_WRITE)
+    def remove_tags(note_ids: list[int], tags: list[str]) -> dict:
+        """Remove tags from up to 100 notes. The notes themselves stay.
+
+        Case is ignored, and subtags go too: removing "a" also removes "a::b".
+        Returns {notes_changed}.
+        """
+        return in_session(lambda col: writes.remove_tags(col, note_ids, tags))
 
     @mcp.tool(annotations={"openWorldHint": False})
     def sync_now() -> dict:

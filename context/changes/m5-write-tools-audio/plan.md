@@ -432,9 +432,9 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [x] 1.1 All tests pass: `scripts/test.sh`
-- [x] 1.2 The media-deletion case is refused and the file survives on another client: `scripts/test.sh tests/test_collection_sync.py -k media`
-- [x] 1.3 A read with the sync server stopped after the first sync succeeds: `scripts/test.sh tests/test_collection_sync.py -k read`
+- [x] 1.1 All tests pass: `scripts/test.sh` — c0d0dd7
+- [x] 1.2 The media-deletion case is refused and the file survives on another client: `scripts/test.sh tests/test_collection_sync.py -k media` — c0d0dd7
+- [x] 1.3 A read with the sync server stopped after the first sync succeeds: `scripts/test.sh tests/test_collection_sync.py -k read` — c0d0dd7
 
 #### Manual
 
@@ -445,9 +445,9 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [ ] 2.1 All tests pass: `scripts/test.sh`
-- [ ] 2.2 Every variant reads back: `scripts/test.sh tests/test_writes.py -k round_trip`
-- [ ] 2.3 Exact tool set, no delete: `scripts/test.sh tests/test_server.py -k exposed`
+- [x] 2.1 All tests pass: `scripts/test.sh`
+- [x] 2.2 Every variant reads back: `scripts/test.sh tests/test_writes.py -k round_trip`
+- [x] 2.3 Exact tool set, no delete: `scripts/test.sh tests/test_server.py -k exposed`
 
 #### Manual
 

@@ -22,6 +22,8 @@ _MODEL_KEYS = (
     "field_back",
     "field_audio_text",
     "field_audio_file",
+    "front_prompt",
+    "wrong_label",
     "phrase_tags",
     "similarity_threshold",
     "cloze_note_type",
@@ -77,6 +79,8 @@ class Settings:
     field_back: str = "Back"
     field_audio_text: str = "Audio"
     field_audio_file: str = "Nagranie"
+    front_prompt: str = "Powiedz po angielsku"
+    wrong_label: str = "Nie:"
     phrase_tags: tuple[str, ...] = DEFAULT_PHRASE_TAGS
     similarity_threshold: float = 85.0
     cloze_note_type: str = "Luka + Audio"
