@@ -13,6 +13,10 @@ class SyncFailed(BridgeError):
     code = "sync_failed"
 
 
+class Busy(BridgeError):
+    code = "busy"
+
+
 class NotFound(BridgeError):
     code = "not_found"
 

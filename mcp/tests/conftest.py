@@ -145,9 +145,25 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
+class SyncServer:
+    def __init__(self, url: str, process: subprocess.Popen) -> None:
+        self.url = url
+        self._process = process
+
+    def stop(self) -> None:
+        self._process.kill()
+        self._process.wait()
+
+
 @pytest.fixture
-def sync_server(tmp_path_factory):
+def sync_server(stoppable_sync_server: SyncServer) -> str:
     """URL of a fresh, empty `python -m anki.syncserver`."""
+    return stoppable_sync_server.url
+
+
+@pytest.fixture
+def stoppable_sync_server(tmp_path_factory):
+    """The server behind sync_server, for tests that stop it."""
     port = _free_port()
     env = os.environ | {
         "SYNC_USER1": f"{SYNC_USER}:{SYNC_PASSWORD}",
@@ -163,6 +179,7 @@ def sync_server(tmp_path_factory):
         stderr=subprocess.DEVNULL,
     )
     url = f"http://127.0.0.1:{port}/"
+    server = SyncServer(url, process)
     try:
         for _ in range(100):
             try:
@@ -172,7 +189,6 @@ def sync_server(tmp_path_factory):
                 time.sleep(0.1)
         else:
             pytest.fail("the sync server did not start")
-        yield url
+        yield server
     finally:
-        process.kill()
-        process.wait()
+        server.stop()
