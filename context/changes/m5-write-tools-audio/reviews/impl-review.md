@@ -40,7 +40,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
   - Tradeoff: the loss stays silent.
   - Confidence: HIGH — nothing changes.
   - Blind spot: none significant.
-- **Decision**: PENDING
+- **Decision**: FIXED via Fix A
 
 ### F2 — A call can outlast the client's tool timeout
 
@@ -59,7 +59,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
   - Tradeoff: changes three modules.
   - Confidence: MED — needs care so that added notes are still reported.
   - Blind spot: duplicate checks alone can take long on a large collection (F6).
-- **Decision**: PENDING
+- **Decision**: ACCEPTED — Fix A: MAX_AUDIO_PER_CALL=10 is set on the deployment; measure at manual step 5.6
 
 ### F3 — A failed sync back reads as "nothing happened"
 
@@ -69,7 +69,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
 - **Location**: mcp/anki_bridge/collection.py:247-248; context/2026-12-04-anki-bridge-plan.md (architecture, "A failed operation syncs nothing back")
 - **Detail**: When the sync after a write fails, the caller gets only `sync_failed: cannot reach the sync server`, but the change is saved in the working copy and goes out with the next call. The result is lost and media is not synced; repeating `record_audio` records further notes. Reproduced.
 - **Fix**: Give this case its own message (the change is saved, will sync with the next call, do not repeat it) and correct the sentence in the bridge plan.
-- **Decision**: PENDING
+- **Decision**: FIXED
 
 ### F4 — The change documents describe the owner's routine
 
@@ -79,7 +79,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
 - **Location**: context/changes/m5-write-tools-audio/plan.md:37, plan-brief.md:22
 - **Detail**: Both lines refer to the private learning routine, including a weekday. CLAUDE.md forbids personal data and schedules in this public repo. Already on `main`.
 - **Fix**: Reword to "a key phrase plus a note is a common input". Git history keeps the old text.
-- **Decision**: PENDING
+- **Decision**: FIXED
 
 ### F5 — Writes can drop media references with no way back
 
@@ -89,7 +89,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
 - **Location**: mcp/anki_bridge/audio.py:251, server.py:306, writes.py:175-224
 - **Detail**: `record_audio(note_ids=...)` replaces the whole audio file field, so another recording or an image there is lost, and the tool is annotated `destructiveHint: false`. `update_note` can replace a field holding `[sound:]` or `<img>` with plain text. Reproduced.
 - **Fix**: Mark `record_audio` destructive and refuse to replace anything but an `el_` reference.
-- **Decision**: PENDING
+- **Decision**: SKIPPED — queued in follow-ups/review-fixes.md
 
 ### F6 — Duplicate checks grow with cards times notes
 
@@ -99,7 +99,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
 - **Location**: mcp/anki_bridge/writes.py:129, similar.py:65
 - **Detail**: Every new card re-reads every note in scope. 50 cards took 16 s at 3,000 notes and 45 s at 8,000, under the lock. Small for a collection of a few hundred notes.
 - **Fix**: Build the comparison pool once per call and append accepted cards to it.
-- **Decision**: PENDING
+- **Decision**: SKIPPED — queued in follow-ups/review-fixes.md
 
 ### F7 — The default recording selection can stop making progress
 
@@ -109,7 +109,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
 - **Location**: mcp/anki_bridge/writes.py:288-291, 335
 - **Detail**: Notes without audio text stay selected, so `remaining` can stay above 0 for ever. Notes that always fail (HTTP 400) stay at the head and can block the rest. Reproduced.
 - **Fix**: Leave notes without text out of the default selection and put failing ones last.
-- **Decision**: PENDING
+- **Decision**: SKIPPED — queued in follow-ups/review-fixes.md
 
 ### F8 — Cloze text can carry raw broken markup
 
@@ -119,7 +119,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
 - **Location**: mcp/anki_bridge/cards.py:536-541
 - **Detail**: Text such as an unclosed `<img` or `<!--` is stored unescaped and can swallow the rest of the card template. Not rendered in Anki.
 - **Fix**: Always HTML-escape cloze text, as basic cards do.
-- **Decision**: PENDING
+- **Decision**: SKIPPED — queued in follow-ups/review-fixes.md
 
 ### F9 — No size limits around recordings of existing notes
 
@@ -129,7 +129,7 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
 - **Location**: mcp/anki_bridge/audio.py:180, :238
 - **Detail**: The 500-character limit applies to new cards only, so a long audio text is sent to the paid API in full. Any non-empty file counts as a finished recording, so a truncated one is reused. Both reproduced with fakes.
 - **Fix**: Fail notes over a length cap without a request; remove a file whose write failed.
-- **Decision**: PENDING
+- **Decision**: SKIPPED — queued in follow-ups/review-fixes.md
 
 ### F10 — Some contract behaviour has no test
 
@@ -139,4 +139,4 @@ Automated criteria rerun: `scripts/test.sh` 381 passed; `-k media` 8, `-k read` 
 - **Location**: mcp/tests/
 - **Detail**: Breaking these left all tests green: the `timeout` media outcome, the guard refusing an unreadable media database, the filtered-deck refusal, using the file name returned by `write_data`. `python -m anki_bridge.media_sync` has no test either.
 - **Fix**: Add one test for each.
-- **Decision**: PENDING
+- **Decision**: SKIPPED — queued in follow-ups/review-fixes.md

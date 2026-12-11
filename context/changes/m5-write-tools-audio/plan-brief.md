@@ -19,7 +19,7 @@ The MCP server has seven read tools; nothing writes and media is never synced. E
 
 | Decision | Choice | Why (1 sentence) | Source |
 | --- | --- | --- | --- |
-| Key phrase + note | Fifth back variant `…<small><b>key</b> = meaning</small><br><small>note</small>` | The routine's Friday alternatives need it ("zamiast: …"). | Research + Plan |
+| Key phrase + note | Fifth back variant `…<small><b>key</b> = meaning</small><br><small>note</small>` | A key phrase together with a note (e.g. "zamiast: …") is a common input. | Research + Plan |
 | Duplicate reach | Key phrase compared with every note's `en` (word cards and key phrases one pool), plus `find_similar`, plus earlier cards of the same call | One phrase is practised on one card, matching `daily_phrases`. | Plan |
 | Unknown deck | `validation_error`; deck must exist under `PARENT_DECK` | A typo cannot create decks; decks are made on the desktop. | Plan |
 | First media download | One-off `python -m anki_bridge.media_sync` in a separate `docker compose run` container (own memory limit), rehearsed locally at real size first; tools media-sync only after it, and only when they wrote media (plus `sync_now`) | The long download never hits a connector timeout. | Plan |

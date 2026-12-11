@@ -53,7 +53,7 @@ CI: `test` (pytest) and `secrets` (gitleaks) run in parallel; after both pass, `
 ## Open Risks & Assumptions
 
 - The sync server's exclusive lock and file layout were checked with the pinned `anki` version; an upgrade could change them, and the smoke test would show it.
-- A connector unused for over 30 days has to be connected again (daily scheduled tasks keep it active).
+- A connector unused for over 30 days has to be connected again (regular use keeps it active).
 - `deploy.sh` can only be tested end to end from GHCR after the first push to `main`, so that check is in Phase 5.
 
 ## Success Criteria (Summary)
