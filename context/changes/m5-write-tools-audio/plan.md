@@ -457,8 +457,8 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [x] 3.1 All tests pass: `scripts/test.sh`
-- [x] 3.2 Limit and dry run: `scripts/test.sh tests/test_audio.py -k "limit or dry_run"`
+- [x] 3.1 All tests pass: `scripts/test.sh` — 8ae33e9
+- [x] 3.2 Limit and dry run: `scripts/test.sh tests/test_audio.py -k "limit or dry_run"` — 8ae33e9
 
 #### Manual
 
@@ -469,8 +469,8 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Automated
 
-- [ ] 4.1 All tests pass: `scripts/test.sh`
-- [ ] 4.2 Stats tests: `scripts/test.sh tests/test_stats.py`
+- [x] 4.1 All tests pass: `scripts/test.sh`
+- [x] 4.2 Stats tests: `scripts/test.sh tests/test_stats.py`
 
 #### Manual
 

@@ -138,6 +138,13 @@ def create_server(
         time spent answering; ratings counts the answers per button. retention
         is the share (0-1) of answers other than Again on review cards, also
         split into young and mature cards; null without such answers.
+        minutes_per_day is the time spent on each day.
+
+        mature counts the notes with a mature card at the start of from and at
+        the end of to, by the interval each card had then; suspended cards do
+        not count. by_deck and by_note_type give reviews and retention of the
+        answers in the range per current deck and per note type, most reviews
+        first.
 
         hard lists up to 10 notes with the most lapses over all time, whatever
         the range; failed_this_week up to 20 notes answered Again in the range,
@@ -147,7 +154,7 @@ def create_server(
         return in_session(lambda col: stats.week_stats(col, settings, from_, to))
 
     @mcp.tool(annotations=_READ_ONLY)
-    def today_status() -> dict:
+    def today_status(days: int = 7) -> dict:
         """What the collection holds for today.
 
         queue is what Anki would still show today, deck limits applied. done
@@ -155,11 +162,16 @@ def create_server(
         card moved to a filtered deck outside the parent deck is only in overdue.
         overdue counts review cards due before today, new_waiting all new cards.
 
+        studied is today's work: reviews (answers), new (cards answered for the
+        first time ever) and minutes spent answering; suspended and buried cards
+        are left out. forecast gives the cards due on each of the next days days
+        after today (1 to 30, default 7), by the current schedule.
+
         last_review is the newest answer (UTC) that has been synced, or null.
         When it is old, a device has probably not synced and the other numbers
         may be incomplete.
         """
-        return in_session(lambda col: stats.today_status(col, settings))
+        return in_session(lambda col: stats.today_status(col, settings, days))
 
     @mcp.tool(annotations=_READ_ONLY)
     def find_similar(

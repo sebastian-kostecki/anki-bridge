@@ -10,6 +10,11 @@ def at(day: dt.date, hour: int = 12) -> dt.datetime:
     return dt.datetime.combine(day, dt.time(hour))
 
 
+def anki_today() -> dt.date:
+    """Today with the default rollover at 4 a.m."""
+    return (dt.datetime.now() - dt.timedelta(hours=4)).date()
+
+
 def set_card(col, note_id: int, **values) -> int:
     card = col.get_note(note_id).cards()[0]
     for name, value in values.items():
@@ -151,6 +156,126 @@ def test_empty_week(col, deck, settings):
     assert result["retention"] is None
     assert (result["retention_young"], result["retention_mature"]) == (None, None)
     assert (result["added"], result["hard"], result["failed_this_week"]) == (0, [], [])
+    assert result["minutes_per_day"] == {day.isoformat(): 0}
+    assert result["mature"] == {"start": 0, "end": 0}
+    assert (result["by_deck"], result["by_note_type"]) == ([], [])
+
+
+def test_minutes_per_day(col, deck, settings):
+    first = dt.date.today()
+    second, third = first + dt.timedelta(days=1), first + dt.timedelta(days=2)
+    note = deck.add("look into")
+    outside = deck.add("elsewhere", deck="Niemiecki")
+    deck.review(note, when=at(first), seconds=50)
+    # Before the rollover: still the first day.
+    deck.review(note, when=at(second, 3), seconds=50)
+    deck.review(note, when=at(second), ease=0, kind=4, seconds=600)
+    deck.review(outside, when=at(second), seconds=600)
+    deck.review(note, when=at(third), seconds=40)
+
+    result = week_stats(col, settings, first, third)
+
+    # Each day is rounded on its own: 100, 0 and 40 seconds.
+    assert result["minutes_per_day"] == {
+        first.isoformat(): 2,
+        second.isoformat(): 0,
+        third.isoformat(): 1,
+    }
+    assert result["minutes"] == 2  # 140 seconds
+
+
+# The range of the mature tests; its start and end are at 4 a.m.
+FROM, TO = dt.date(2026, 1, 10), dt.date(2026, 1, 16)
+
+
+# Answers as (days after FROM, hour, ease, new interval); MATURE_IVL is 21.
+@pytest.mark.parametrize(
+    "answers, start, end",
+    [
+        pytest.param([(-1, 12, 3, 21)], 1, 1, id="at-the-limit"),
+        pytest.param([(-1, 12, 3, 20)], 0, 0, id="below-the-limit"),
+        pytest.param([(-2, 12, 3, 10), (2, 12, 3, 30)], 0, 1, id="became-mature"),
+        pytest.param([(-1, 12, 3, 40), (2, 12, 1, 1)], 1, 0, id="forgotten"),
+        pytest.param([(0, 3, 3, 21)], 1, 1, id="just-before-the-start"),
+        pytest.param([(0, 5, 3, 21)], 0, 1, id="just-after-the-start"),
+        pytest.param([(7, 3, 3, 21)], 0, 1, id="just-before-the-end"),
+        pytest.param([(7, 5, 3, 21)], 0, 0, id="just-after-the-end"),
+        pytest.param([(-3, 12, 3, 5), (-2, 12, 0, 50)], 0, 0, id="set-by-hand"),
+        pytest.param([(-3, 12, 3, 50), (-2, 12, 0, 0)], 1, 1, id="reset-by-hand"),
+        pytest.param([(-1, 12, 3, -86400)], 0, 0, id="learning-step-in-seconds"),
+        pytest.param([], 0, 0, id="never-answered"),
+    ],
+)
+def test_mature_at_the_start_and_the_end_of_the_range(
+    col, deck, settings, answers, start, end
+):
+    # The interval the card has now plays no part.
+    note = deck.add("look into", ivl=100)
+    for offset, hour, ease, ivl in answers:
+        day = FROM + dt.timedelta(days=offset)
+        deck.review(
+            note, when=at(day, hour), ease=ease, ivl=ivl, kind=1 if ease else 4
+        )
+
+    result = week_stats(col, settings, FROM, TO)
+
+    assert result["mature"] == {"start": start, "end": end}
+
+
+def test_mature_counts_notes_that_are_not_suspended(col, deck, settings):
+    before = at(FROM - dt.timedelta(days=1))
+    aside = deck.add("put aside", state="suspended")
+    outside = deck.add("elsewhere", deck="Niemiecki")
+    both = deck.add_cloze("{{c1::One}} and {{c2::two}}.", "dwa")
+    second = deck.add_cloze("{{c1::Up}} and {{c2::down}}.", "góra")
+    deck.review(aside, when=before, ivl=100)
+    deck.review(outside, when=before, ivl=100)
+    deck.review(both, when=before, ivl=100, card=0)
+    deck.review(both, when=before, ivl=100, card=1)
+    deck.review(second, when=before, ivl=5, card=0)
+    deck.review(second, when=before, ivl=100, card=1)
+
+    result = week_stats(col, settings, FROM, TO)
+
+    assert result["mature"] == {"start": 2, "end": 2}
+
+
+def test_reviews_by_deck_and_note_type(col, deck, settings):
+    day = dt.date.today()
+    words = deck.add_cloze("I am good {{c1::at}} it.", "jestem w tym dobry")
+    talk = deck.add_cloze(
+        "It depends {{c1::on}} you.", "to zależy", deck="Angielski::Rozmowy"
+    )
+    parent = deck.add("look into", deck="Angielski")
+    outside = deck.add("elsewhere", deck="Niemiecki")
+    for hour, ease, kind in ((9, 1, 1), (10, 3, 1), (11, 3, 1), (12, 1, 0)):
+        deck.review(words, when=at(day, hour), ease=ease, kind=kind)
+    for hour in (13, 14):
+        deck.review(talk, when=at(day, hour), ease=3)
+    deck.review(parent, when=at(day, 15), ease=3, kind=0)
+    deck.review(parent, when=at(day, 16), ease=0, kind=4)
+    deck.review(parent, when=at(day - dt.timedelta(days=1)), ease=3)
+    deck.review(outside, when=at(day), ease=1)
+    # A card moved to a filtered deck still counts for its own deck.
+    card_id = col.get_note(talk).cards()[0].id
+    filtered = col.decks.new_filtered("Cram")
+    options = col.decks.get(filtered)
+    options["terms"] = [[f"cid:{card_id}", 10, 0]]
+    col.decks.save(options)
+    col.sched.rebuild_filtered_deck(filtered)
+    assert col.get_card(card_id).did == filtered
+
+    result = week_stats(col, settings, day, day)
+
+    assert result["by_deck"] == [
+        {"deck": "Angielski::Słowa", "reviews": 4, "retention": 0.667},
+        {"deck": "Angielski::Rozmowy", "reviews": 2, "retention": 1.0},
+        {"deck": "Angielski", "reviews": 1, "retention": None},
+    ]
+    assert result["by_note_type"] == [
+        {"note_type": "Luka + Audio", "reviews": 6, "retention": 0.8},
+        {"note_type": "Basic + Audio", "reviews": 1, "retention": None},
+    ]
 
 
 def test_invalid_range(col, deck, settings):
@@ -249,6 +374,90 @@ def test_today_starts_at_the_rollover_hour(col, deck, settings, rollover):
 def test_today_status_without_the_parent_deck(col, settings):
     with pytest.raises(NotFound):
         today_status(col, settings)
+
+
+def test_studied_today(col, deck, settings):
+    today = anki_today()
+    earlier = at(today - dt.timedelta(days=1))
+    first_time = deck.add("first time")
+    reset = deck.add("reset before")
+    rescheduled = deck.add("rescheduled before")
+    set_by_hand = deck.add("set by hand before")
+    known = deck.add("known")
+    only_reset = deck.add("only reset today")
+    yesterday = deck.add("yesterday")
+    aside = deck.add("put aside", state="suspended")
+    buried = deck.add("buried")
+    outside = deck.add("elsewhere", deck="Niemiecki")
+    assert today_status(col, settings)["studied"] == {
+        "reviews": 0,
+        "new": 0,
+        "minutes": 0,
+    }
+
+    deck.review(first_time, when=at(today), ease=1, kind=0, seconds=50)
+    deck.review(first_time, when=at(today, 13), kind=0, seconds=50)
+    # Rescheduling rows are not answers, so these cards are still new today.
+    deck.review(reset, when=earlier, ease=0, kind=4)
+    deck.review(rescheduled, when=earlier, ease=0, kind=5)
+    deck.review(set_by_hand, when=earlier, ease=3, kind=4)
+    for note in (reset, rescheduled, set_by_hand):
+        deck.review(note, when=at(today), seconds=40)
+    deck.review(known, when=at(today - dt.timedelta(days=3)), kind=0)
+    deck.review(known, when=at(today), seconds=40)
+    deck.review(only_reset, when=at(today), ease=0, kind=4, seconds=600)
+    # Before the rollover: the previous Anki day.
+    deck.review(yesterday, when=at(today, 3), seconds=600)
+    deck.review(aside, when=at(today), seconds=600)
+    deck.review(buried, when=at(today), seconds=600)
+    col.sched.bury_cards([col.get_note(buried).cards()[0].id])
+    deck.review(outside, when=at(today), seconds=600)
+
+    result = today_status(col, settings)
+
+    # 260 seconds in 6 answers.
+    assert result["studied"] == {"reviews": 6, "new": 4, "minutes": 4}
+
+
+def forecast(first: dt.date, days: int, due: dict[int, int]) -> dict[str, int]:
+    """The expected forecast, with due keyed by days after first."""
+    return {
+        (first + dt.timedelta(days=offset)).isoformat(): due.get(offset, 0)
+        for offset in range(1, days + 1)
+    }
+
+
+def test_forecast(col, deck, settings):
+    today = col.sched.today
+    # A review card is due its interval after today.
+    deck.add("in three days", ivl=3)
+    deck.add("also in three days", ivl=3, deck="Angielski")
+    deck.add("in five days", ivl=5)
+    deck.add("in ten days", ivl=10)
+    deck.add("in thirty days", ivl=30)
+    deck.add("today", ivl=0)
+    set_card(col, deck.add("late"), due=today - 3)
+    deck.add("new", state="new")
+    deck.add("put aside", state="suspended", ivl=3)
+    deck.add("elsewhere", deck="Niemiecki", ivl=3)
+    day = anki_today()
+
+    result = today_status(col, settings)
+
+    assert result["forecast"] == forecast(day, 7, {3: 2, 5: 1})
+    assert list(result["forecast"]) == sorted(result["forecast"])
+    assert today_status(col, settings, 1)["forecast"] == forecast(day, 1, {})
+    assert today_status(col, settings, 3)["forecast"] == forecast(day, 3, {3: 2})
+    assert today_status(col, settings, 30)["forecast"] == forecast(
+        day, 30, {3: 2, 5: 1, 10: 1, 30: 1}
+    )
+
+
+@pytest.mark.parametrize("days", [-1, 0, 31])
+def test_today_status_rejects_days_out_of_bounds(col, deck, settings, days):
+    deck.add("look into")
+    with pytest.raises(ValidationFailed, match="days"):
+        today_status(col, settings, days)
 
 
 @pytest.mark.parametrize(

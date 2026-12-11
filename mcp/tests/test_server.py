@@ -209,7 +209,9 @@ def test_exactly_the_read_and_write_tools_are_exposed(tmp_path):
     assert set(tools) == TOOLS
     assert not [n for n in tools if "delete" in n or "remove_note" in n]
     assert set(tools["week_stats"].input_schema["properties"]) == {"from", "to"}
-    assert not tools["today_status"].input_schema.get("properties")
+    today_input = tools["today_status"].input_schema["properties"]
+    assert set(today_input) == {"days"}
+    assert today_input["days"]["default"] == 7
     assert tools["today_status"].annotations.read_only_hint is True
     assert set(tools["update_note"].input_schema["properties"]) == {"id", "fields"}
     for name in TOOLS - WRITE_TOOLS - {"sync_now"}:
@@ -237,6 +239,7 @@ def test_tools_sync_first(tmp_path, sync_server):
         ("search_notes", {"query": "", "limit": 500}, "validation_error"),
         ("week_stats", {"from": "2026-01-01", "to": "2026-01-07"}, "not_found"),
         ("today_status", {}, "not_found"),
+        ("today_status", {"days": 31}, "validation_error"),
         (
             "add_cards",
             {
