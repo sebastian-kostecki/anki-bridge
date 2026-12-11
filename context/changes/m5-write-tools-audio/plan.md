@@ -438,8 +438,8 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Manual
 
-- [ ] 1.4 Against the local stack, the one-off media command downloads the media and `sync_now` then reports media `synced`
-- [ ] 1.5 Local rehearsal at real media size finishes under the production memory limit (duration and peak memory noted privately)
+- [x] 1.4 Against the local stack, the one-off media command downloads the media and `sync_now` then reports media `synced`
+- [x] 1.5 Local rehearsal at real media size finishes under the production memory limit (duration and peak memory noted privately)
 
 ### Phase 2: Card writer and write tools
 
@@ -451,7 +451,7 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Manual
 
-- [ ] 2.4 Through MCP Inspector, one card of each variant shows correctly formatted in the `test` profile after a sync
+- [x] 2.4 Through MCP Inspector, one card of each variant shows correctly formatted in the `test` profile after a sync
 
 ### Phase 3: Audio
 
@@ -462,8 +462,8 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 #### Manual
 
-- [ ] 3.3 With a real API key, a `record_audio` dry run and one real recording produce an `el_<hash>.mp3` that plays in the `test` profile
-- [ ] 3.4 `eleven_v4` accepts `voice_settings.speed` in the body (or the deviation is recorded)
+- [x] 3.3 With a real API key, a `record_audio` dry run and one real recording produce an `el_<hash>.mp3` that plays in the `test` profile
+- [x] 3.4 `eleven_v4` accepts `voice_settings.speed` in the body (or the deviation is recorded)
 
 ### Phase 4: Deferred stats fields
 
