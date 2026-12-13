@@ -2,8 +2,10 @@
 # Smoke test of the production compose stack, locally and in CI. Starts the
 # stack from its images (--build builds them first), syncs a synthetic
 # collection into it, checks anki-mcp, dumps the sync server's data and opens
-# the dump with the pinned anki package. Everything runs in a throwaway project
-# with a random sync password; the stack and its volumes are removed on exit.
+# the dump with the pinned anki package. Then it moves the server past the dump,
+# restores the dump and checks that a new client downloads the dumped data.
+# Everything runs in a throwaway project with a random sync password; the stack
+# and its volumes are removed on exit.
 # Usage: scripts/smoke.sh [--build]
 # GHCR_OWNER and IMAGE_TAG are read from the environment, as Compose reads them.
 set -eu
@@ -92,7 +94,8 @@ fi
 
 started=1
 docker compose up -d --no-build --wait
-"$venv_python" scripts/smoke_client.py upload "http://127.0.0.1:$port/" "$user" "$password"
+url="http://127.0.0.1:$port/"
+"$venv_python" scripts/smoke_client.py upload "$url" "$user" "$password"
 
 # Runs inside the anki-mcp container, where the server listens on 8000.
 mcp_check='
@@ -153,5 +156,61 @@ scripts/dump-collection.sh "$dump"
 # The dump stopped anki-sync and started it again: it must be healthy again.
 docker compose up -d --no-build --wait
 "$venv_python" scripts/smoke_client.py check-dump "$dump" "$user" "$expected_notes"
+
+# restore-collection.sh refuses a missing argument and a dump with no user
+# folder, the latter without stopping the sync server.
+status=0
+scripts/restore-collection.sh >/dev/null 2>&1 || status=$?
+if [ "$status" -ne 2 ]; then
+    echo "restore-collection.sh refusal: exit $status for no argument, expected 2" >&2
+    exit 1
+fi
+empty_dump="$work/empty-dump"
+mkdir "$empty_dump"
+status=0
+scripts/restore-collection.sh "$empty_dump" >/dev/null 2>&1 || status=$?
+if [ "$status" -ne 1 ]; then
+    echo "restore-collection.sh refusal: exit $status for an empty directory, expected 1" >&2
+    exit 1
+fi
+if [ -z "$(docker compose ps --status running --quiet anki-sync)" ]; then
+    echo "restore-collection.sh refusal left anki-sync not running" >&2
+    exit 1
+fi
+echo "restore-collection.sh refuses no argument (exit 2) and an empty directory (exit 1, anki-sync running)"
+
+# Move the server past the dump, so that the restore has something to undo.
+"$venv_python" scripts/smoke_client.py add-note "$url" "$user" "$password"
+"$venv_python" scripts/smoke_client.py download-check "$url" "$user" "$password" "$((expected_notes + 1))"
+
+# The restore stops both services and waits until they are healthy again.
+scripts/restore-collection.sh "$dump"
+"$venv_python" scripts/smoke_client.py download-check "$url" "$user" "$password" "$expected_notes"
+
+# The folder the restore replaced is still in the volume, moved aside.
+volume_entries=$(docker compose run --rm -T --no-deps \
+    --entrypoint ls \
+    -v sync-data:/src:ro \
+    anki-sync -A /src)
+aside_count=$(printf '%s\n' "$volume_entries" | grep -c "^\.$user\.before-restore-" || true)
+if [ "$aside_count" -ne 1 ] || ! printf '%s\n' "$volume_entries" | grep -qx "$user"; then
+    echo "expected '$user' and one moved-aside folder in the sync volume, found:" >&2
+    printf '%s\n' "$volume_entries" >&2
+    exit 1
+fi
+echo "the sync volume holds '$user' and one moved-aside folder"
+
+# A dump of the restored server holds the user folder only, not the moved-aside one.
+second_dump="$work/dump-after-restore"
+mkdir "$second_dump"
+scripts/dump-collection.sh "$second_dump"
+docker compose up -d --no-build --wait
+dumped=$(ls -A "$second_dump")
+if [ "$dumped" != "$user" ]; then
+    echo "expected only '$user' in the dump taken after the restore, found:" >&2
+    printf '%s\n' "$dumped" >&2
+    exit 1
+fi
+"$venv_python" scripts/smoke_client.py check-dump "$second_dump" "$user" "$expected_notes"
 
 echo "smoke test passed"
