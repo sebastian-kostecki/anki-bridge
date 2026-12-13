@@ -67,7 +67,7 @@ If you skip steps 1 and 3, the first tool call after the restore fails once with
 
 ### Your devices afterwards
 
-On a device that synced before the restore, expect the next sync to fail with a message that asks you to run Check Database, and the sync after that to offer a full sync. This is how the `anki` library behaves; desktop Anki and other clients such as AnkiDroid are expected to show the same sequence, each in its own words.
+On a device that synced before the restore, expect the next sync to fail with a message that asks you to run Check Database, and the sync after that to offer a full sync. Desktop Anki shows this sequence; other clients such as AnkiDroid are expected to show it too, each in its own words. Desktop Anki labels the buttons **Download from AnkiWeb** and **Upload to AnkiWeb** also with a self-hosted server.
 
 - Choose **Download** to get the restored state. It discards whatever that device had not synced.
 - Choose **Upload** only on the one device whose copy should win. This undoes the restore for everything that device holds.

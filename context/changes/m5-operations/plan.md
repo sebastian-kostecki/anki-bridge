@@ -294,8 +294,8 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 
 #### Manual
 
-- [ ] 1.5 The smoke run's added time is measured locally and noted in the PR
-- [ ] 1.6 A deliberately broken restore fails the smoke test
+- [x] 1.5 The smoke run's added time is measured locally and noted in the PR — 99f5acb
+- [x] 1.6 A deliberately broken restore fails the smoke test — 99f5acb
 
 ### Phase 2: docs/operations.md
 
@@ -306,7 +306,7 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 
 #### Manual
 
-- [ ] 2.3 Desktop `test` profile restore check on the local dev stack, following `docs/operations.md` as written
+- [x] 2.3 Desktop `test` profile restore check on the local dev stack, following `docs/operations.md` as written — 468c0d5
 - [ ] 2.4 The docs read correctly for a stranger
 
 ### Phase 3: Close phase 7
