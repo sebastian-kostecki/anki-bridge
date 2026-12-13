@@ -301,7 +301,7 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 
 #### Automated
 
-- [x] 2.1 No deployment-specific details in the changed files
+- [x] 2.1 No deployment-specific details in the changed files — 468c0d5
 - [ ] 2.2 The secret scan passes in CI (gitleaks)
 
 #### Manual
