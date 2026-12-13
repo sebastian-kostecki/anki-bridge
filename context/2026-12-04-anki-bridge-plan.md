@@ -1,7 +1,7 @@
 # anki-bridge: self-hosted Anki sync + MCP server for Claude
 
 **Date:** 2026-12-04
-**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/archive/2026-12-08-m3-images-deploy/`), phase 6 implemented, reviewed and merged to `main` (2026-12-11, PRs #10 and #11, `context/changes/m5-write-tools-audio/`), deployed 2026-12-13: server and phone checks passed except the per-call recording limit
+**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/archive/2026-12-08-m3-images-deploy/`), phase 6 implemented, reviewed and merged to `main` (2026-12-11, PRs #10 and #11, `context/changes/m5-write-tools-audio/`), deployed 2026-12-13: server and phone checks passed except the per-call recording limit, phase 7 done in the repo (2026-12-13, `context/changes/m5-operations/`)
 **Where this file lives:** `context/2026-12-04-anki-bridge-plan.md` (public repo); each phase is worked as a change in `context/changes/<change-id>/`
 
 > **For agentic workers:** work phase by phase, in order. Each phase ends with acceptance criteria; do not start the next phase until they pass. Steps use checkbox (`- [ ]`) syntax for tracking. Docs and comments in English.
@@ -313,11 +313,13 @@ The ticked steps are implemented and tested in the repo. The local manual checks
 
 Backups, monitoring and scheduled Claude tasks are deployment-specific and live in the private deployment plan. This repo only provides what they need:
 
-- [ ] Restore of a dump made by `scripts/dump-collection.sh` (phase 3) into a throwaway sync server.
-- [ ] `/health` returns 200 only when the sync server answers; documented expected statuses for uptime checks (`/health` 200, `/mcp` without token 401).
-- [ ] `docs/operations.md`: backup, restore and upgrade procedure in general terms.
+- [x] Restore of a dump made by `scripts/dump-collection.sh` (phase 3) into a throwaway sync server.
+- [x] `/health` returns 200 only when the sync server answers; documented expected statuses for uptime checks (`/health` 200, `/mcp` without token 401).
+- [x] `docs/operations.md`: backup, restore and upgrade procedure in general terms.
 
 **Done when:** a restore of a dump into a throwaway sync server lets the `test` profile sync from it.
+
+Met by the smoke test, where a new client downloads the restored dump on every push, and by a manual check with a separate desktop profile against a throwaway server.
 
 ### Phase 8. Make it showable (1 evening, after 2 weeks of stable use)
 

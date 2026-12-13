@@ -24,6 +24,7 @@ scripts/hash-password.py          # prints the SYNC_USER1 line for .env (passwor
 scripts/smoke.sh [--build]        # starts the production compose from its images and checks it (needs Docker)
 scripts/deploy.sh <sha>           # deploys one commit on the server (repo files + images from that SHA); rollback = the previous SHA
 scripts/dump-collection.sh <dir>  # consistent copy of the sync server's data into <dir>; stops anki-sync for a few seconds
+scripts/restore-collection.sh <dir>  # restores a dump into the sync server's volume; moves old folders aside; stops anki-sync and anki-mcp while it runs
 ```
 
 CI (`.github/workflows/ci.yml`) runs the tests, a secret scan and the smoke test on every push and pull request; images are pushed to GHCR only from `main` and `v*` tags, and only the images the smoke test just passed.
