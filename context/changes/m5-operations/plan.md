@@ -321,7 +321,7 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 
 #### Automated
 
-- [ ] 3.1 The three phase 7 lines are ticked
+- [x] 3.1 The three phase 7 lines are ticked
 - [ ] 3.2 CI is green on `main` after the merge
 
 #### Manual
