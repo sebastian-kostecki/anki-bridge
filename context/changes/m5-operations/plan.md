@@ -287,8 +287,8 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 
 #### Automated
 
-- [x] 1.1 Existing tests still pass: `scripts/test.sh`
-- [x] 1.2 Smoke test passes from freshly built images, including every new step: `scripts/smoke.sh --build`
+- [x] 1.1 Existing tests still pass: `scripts/test.sh` — 99f5acb
+- [x] 1.2 Smoke test passes from freshly built images, including every new step: `scripts/smoke.sh --build` — 99f5acb
 - [ ] 1.3 Shellcheck passes on all scripts, including `restore-collection.sh` (CI `images` job)
 - [ ] 1.4 CI is green on the `m5-operations` branch (test, secrets, images)
 
@@ -301,7 +301,7 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 
 #### Automated
 
-- [ ] 2.1 No deployment-specific details in the changed files
+- [x] 2.1 No deployment-specific details in the changed files
 - [ ] 2.2 The secret scan passes in CI (gitleaks)
 
 #### Manual
