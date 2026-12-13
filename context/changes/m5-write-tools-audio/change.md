@@ -3,7 +3,7 @@ change_id: m5-write-tools-audio
 title: Write tools and audio (plan phase 6)
 status: impl_reviewed
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-13
 archived_at: null
 ---
 
@@ -16,3 +16,5 @@ These are the first tools that change a real collection: they are deployed only 
 Deviation from the plan (owner decision, 2026-12-11): a recording batch also stops on an unknown voice (HTTP 404) and when ElevenLabs does not answer, not only on 401 and 402.
 
 Manual row 1.5 was accepted with a synthetic media set about 3.5 times the size of the real one.
+
+Deployed 2026-12-13. Row 4.3 was checked on the deployed server's real collection instead of a local copy; row 5.7 is accepted by the automated test (1.3). Row 5.5 (the per-call limit) waits for the first batch of more than `MAX_AUDIO_PER_CALL` cards.

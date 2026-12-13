@@ -1,7 +1,7 @@
 # anki-bridge: self-hosted Anki sync + MCP server for Claude
 
 **Date:** 2026-12-04
-**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/archive/2026-12-08-m3-images-deploy/`), phase 6 implemented, reviewed and merged to `main` (2026-12-11, PRs #10 and #11, `context/changes/m5-write-tools-audio/`): local manual checks passed; not deployed, server and phone checks pending
+**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/archive/2026-12-08-m3-images-deploy/`), phase 6 implemented, reviewed and merged to `main` (2026-12-11, PRs #10 and #11, `context/changes/m5-write-tools-audio/`), deployed 2026-12-13: server and phone checks passed except the per-call recording limit
 **Where this file lives:** `context/2026-12-04-anki-bridge-plan.md` (public repo); each phase is worked as a change in `context/changes/<change-id>/`
 
 > **For agentic workers:** work phase by phase, in order. Each phase ends with acceptance criteria; do not start the next phase until they pass. Steps use checkbox (`- [ ]`) syntax for tracking. Docs and comments in English.
@@ -303,9 +303,9 @@ Audio failures keep the notes: they are added first and recorded afterwards, and
 - [x] `record_audio`: ElevenLabs with the file naming above; store mp3 through the collection's media API; `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, model and speed in `.env`. `add_cards` records audio for new cards by default.
 - [x] Fields deferred from phase 2: `week_stats` `minutes_per_day`, `mature` (at the start and end of the range, from the review log), `by_deck`, `by_note_type`; `today_status` `forecast` and `studied` (`studied.new` only for first answers).
 - [x] Tests for formatting of every card variant of both note types (a card written by `add_cards` reads back to the same `en`, `pl` and `wrong`), duplicate skipping, the `record_audio` limit and `dry_run`, the deferred fields, and the absence of delete operations.
-- [ ] Deploy these tools only once the deployment's backups and monitoring work: they are the first that change the real collection.
+- [x] Deploy these tools only once the deployment's backups and monitoring work: they are the first that change the real collection.
 
-The ticked steps are implemented and tested in the repo. The local manual checks (local stack, a real ElevenLabs key, media at about 3.5 times the real size) passed; the stats check on a local copy of a real collection and the checks on the server and the phone are pending. They are listed in `context/changes/m5-write-tools-audio/plan.md`.
+The ticked steps are implemented and tested in the repo. The local manual checks (local stack, a real ElevenLabs key, media at about 3.5 times the real size) passed, and so did the checks on the server and the phone (2026-12-13); only the per-call recording limit waits for a large enough batch. They are listed in `context/changes/m5-write-tools-audio/plan.md`.
 
 **Done when:** after a voice conversation on the phone, "dodaj karty do Anki" adds cards, skips a known duplicate, and the new cards play ElevenLabs audio after the next sync.
 
