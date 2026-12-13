@@ -321,10 +321,10 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 
 #### Automated
 
-- [x] 3.1 The three phase 7 lines are ticked
-- [ ] 3.2 CI is green on `main` after the merge
+- [x] 3.1 The three phase 7 lines are ticked — dca9fc3
+- [x] 3.2 CI is green on `main` after the merge — 65d5a20
 
 #### Manual
 
-- [ ] 3.3 The status line reads correctly, and phase 6's wording is unchanged
-- [ ] 3.4 The `m5-operations` branch is merged to `main` after review, and nothing is deployed
+- [x] 3.3 The status line reads correctly, and phase 6's wording is unchanged
+- [x] 3.4 The `m5-operations` branch is merged to `main` after review, and nothing is deployed — 65d5a20
