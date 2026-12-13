@@ -315,7 +315,7 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 #### Manual
 
 - [x] 2.3 Desktop `test` profile restore check on the local dev stack, following `docs/operations.md` as written — 468c0d5
-- [x] 2.4 The docs read correctly for a stranger
+- [x] 2.4 The docs read correctly for a stranger — 4157c10
 
 ### Phase 3: Close phase 7
 
