@@ -245,6 +245,14 @@ After the review passes, mark phase 7 done in the bridge plan and merge.
 
 ---
 
+## Addendum: implementation review (2026-12-13)
+
+Changes made after `reviews/impl-review.md`:
+
+- The restore also restarts a service that was `restarting`, traps HUP (the dump too), and says when `anki-sync` stays stopped.
+- It refuses a source with a non-empty `-wal` or `-journal` file or a symbolic link, fails when the container sees no user folder, and removes the staging folder of a failed copy.
+- Row 2.3: the desktop Anki check ran headless against a throwaway server, not the dev stack. The guide's procedure then ran on the dev overlay (isolated project name, temporary env file, synthetic data) with the smoke client in place of desktop Anki. Audio was compared by size and bytes, not listened to; AnkiDroid was not checked.
+
 ## Testing Strategy
 
 ### Unit Tests:
@@ -307,7 +315,7 @@ None. Existing dumps keep their layout and restore as they are. Existing volumes
 #### Manual
 
 - [x] 2.3 Desktop `test` profile restore check on the local dev stack, following `docs/operations.md` as written — 468c0d5
-- [ ] 2.4 The docs read correctly for a stranger
+- [x] 2.4 The docs read correctly for a stranger
 
 ### Phase 3: Close phase 7
 

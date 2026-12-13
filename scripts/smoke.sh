@@ -165,6 +165,7 @@ if [ "$status" -ne 2 ]; then
     echo "restore-collection.sh refusal: exit $status for no argument, expected 2" >&2
     exit 1
 fi
+started_at=$(docker inspect --format '{{.State.StartedAt}}' anki-sync)
 empty_dump="$work/empty-dump"
 mkdir "$empty_dump"
 status=0
@@ -173,11 +174,28 @@ if [ "$status" -ne 1 ]; then
     echo "restore-collection.sh refusal: exit $status for an empty directory, expected 1" >&2
     exit 1
 fi
-if [ -z "$(docker compose ps --status running --quiet anki-sync)" ]; then
-    echo "restore-collection.sh refusal left anki-sync not running" >&2
+# A raw copy (a log next to the database) and a linked user folder are refused too.
+raw_copy="$work/raw-copy"
+mkdir -p "$raw_copy/$user"
+touch "$raw_copy/$user/collection.anki2" "$raw_copy/$user/media.db"
+echo log > "$raw_copy/$user/collection.anki2-wal"
+linked="$work/linked-dump"
+mkdir "$linked"
+ln -s "$dump/$user" "$linked/$user"
+for refused in "$raw_copy" "$linked"; do
+    status=0
+    scripts/restore-collection.sh "$refused" >/dev/null 2>&1 || status=$?
+    if [ "$status" -ne 1 ]; then
+        echo "restore-collection.sh refusal: exit $status for $(basename "$refused"), expected 1" >&2
+        exit 1
+    fi
+done
+# The same start time means the server was not even restarted.
+if [ "$(docker inspect --format '{{.State.StartedAt}}' anki-sync)" != "$started_at" ]; then
+    echo "a refused restore stopped anki-sync" >&2
     exit 1
 fi
-echo "restore-collection.sh refuses no argument (exit 2) and an empty directory (exit 1, anki-sync running)"
+echo "restore-collection.sh refuses no argument (exit 2) and unusable dumps (exit 1, anki-sync not restarted)"
 
 # Move the server past the dump, so that the restore has something to undo.
 "$venv_python" scripts/smoke_client.py add-note "$url" "$user" "$password"
@@ -185,6 +203,10 @@ echo "restore-collection.sh refuses no argument (exit 2) and an empty directory 
 
 # The restore stops both services and waits until they are healthy again.
 scripts/restore-collection.sh "$dump"
+if [ -z "$(docker compose ps --status running --quiet anki-mcp)" ]; then
+    echo "restore-collection.sh did not start anki-mcp again" >&2
+    exit 1
+fi
 "$venv_python" scripts/smoke_client.py download-check "$url" "$user" "$password" "$expected_notes"
 
 # The folder the restore replaced is still in the volume, moved aside.

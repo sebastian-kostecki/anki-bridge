@@ -3,7 +3,7 @@
 # server's volume. An existing folder is moved aside as
 # .<user>.before-restore-<UTC time>, never deleted; users that are not in the
 # dump are left alone. anki-sync and anki-mcp are stopped for the swap, and the
-# ones that were running are started again on exit. The server must have the
+# ones that were running or restarting are started again on exit. The server must have the
 # dump's sync user. anki-mcp's working copy is not touched.
 # Usage: scripts/restore-collection.sh <dump-dir>
 set -eu
@@ -26,11 +26,25 @@ incomplete=
 for folder in "$dump"/*/; do
     [ -d "$folder" ] || continue
     users=$((users + 1))
+    user=$(basename "$folder")
+    # A link would not resolve inside the container, where only the dump is mounted.
+    if [ -L "${folder%/}" ] || [ -L "${folder}media" ]; then
+        echo "symbolic link in the dump: $user or its media folder" >&2
+        incomplete=1
+    fi
     for file in collection.anki2 media.db; do
         if [ ! -f "$folder$file" ]; then
-            echo "missing in the dump: $(basename "$folder")/$file" >&2
+            echo "missing in the dump: $user/$file" >&2
             incomplete=1
         fi
+        # A dump leaves no log or journal. One means a raw copy, whose latest
+        # changes would be lost with the database file alone.
+        for log in "$file-wal" "$file-journal"; do
+            if [ -s "$folder$log" ]; then
+                echo "not a dump: $user/$log is not empty" >&2
+                incomplete=1
+            fi
+        done
     done
 done
 if [ "$users" -eq 0 ]; then
@@ -41,7 +55,7 @@ if [ -n "$incomplete" ]; then
     exit 1
 fi
 
-# Set only for services that were running before the restore.
+# Set only for services that were running or restarting before the restore.
 restart_sync=
 restart_mcp=
 restart_on_exit() {
@@ -68,11 +82,13 @@ restart_on_exit() {
     fi
 }
 trap restart_on_exit EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-running_sync=$(docker compose ps --status running --quiet anki-sync)
-running_mcp=$(docker compose ps --status running --quiet anki-mcp)
+# A crash-looping service is "restarting"; damaged data can cause that.
+running_sync=$(docker compose ps --status running --status restarting --quiet anki-sync)
+running_mcp=$(docker compose ps --status running --status restarting --quiet anki-mcp)
 if [ -n "$running_sync" ]; then
     restart_sync=1
 fi
@@ -138,21 +154,23 @@ def restore_user(source):
     live = DATA / user
     staging = DATA / f".{user}.restoring"
     aside = DATA / f".{user}.before-restore-{STAMP}"
-    media_count = stage(source, staging)
-
-    moved = live.exists()
-    if moved:
-        # rename() would silently replace an empty folder of that name.
-        if aside.exists():
-            raise FileExistsError(f"{aside.name} already exists")
-        live.rename(aside)
+    moved = False
     try:
+        media_count = stage(source, staging)
+        if live.exists():
+            # rename() would silently replace an empty folder of that name.
+            if aside.exists():
+                raise FileExistsError(f"{aside.name} already exists")
+            live.rename(aside)
+            moved = True
         staging.rename(live)
-    except OSError:
+    except BaseException:
         # The server must not start without the folder: it would serve an
         # empty collection.
-        if moved:
+        if moved and not live.exists():
             aside.rename(live)
+        # A partial copy would keep using space.
+        shutil.rmtree(staging, ignore_errors=True)
         raise
 
     previous = f"previous folder moved to {aside.name}" if moved else "no previous folder"
@@ -161,7 +179,11 @@ def restore_user(source):
 
 def main():
     failed = 0
-    for source in sorted(p for p in SRC.iterdir() if p.is_dir() and not p.name.startswith(".")):
+    sources = sorted(p for p in SRC.iterdir() if p.is_dir() and not p.name.startswith("."))
+    if not sources:
+        print("no user folder visible in the container", file=sys.stderr)
+        sys.exit(1)
+    for source in sources:
         try:
             restore_user(source)
         except Exception as error:  # reported by type and message, never content
@@ -182,3 +204,6 @@ docker compose run --rm -T --no-deps \
     anki-sync -c "$restore_code"
 
 echo "restored from $dump"
+if [ -z "$restart_sync" ]; then
+    echo "anki-sync was not running and stays stopped: start it with 'docker compose up -d --no-build --wait'"
+fi

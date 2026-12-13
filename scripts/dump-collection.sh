@@ -28,6 +28,7 @@ restart_sync_on_exit() {
     fi
 }
 trap restart_sync_on_exit EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 

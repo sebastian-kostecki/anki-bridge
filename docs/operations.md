@@ -30,13 +30,23 @@ Restore a dump to bring the sync server back to the state it had when the dump w
 
 The server must have the dump's sync user (the folder name in the dump is the user name in `SYNC_USER1`).
 
+Do not run a restore while a dump, a deploy or another restore is running, including scheduled ones: nothing locks them out, and a dump that ends in the middle of a restore starts `anki-sync` again. Do not restore a dump whose script exited non-zero: it may be incomplete.
+
 ```sh
 scripts/restore-collection.sh <dump-dir>
 ```
 
-The script first checks that the dump has at least one user folder and that each holds `collection.anki2` and `media.db`; otherwise it stops nothing and exits non-zero. It then stops `anki-mcp` and `anki-sync`, puts each user folder of the dump into the sync server's volume, and starts again the services that were running. An existing folder is not deleted: it is moved aside as `.<user>.before-restore-<UTC time>`. Users that are not in the dump are left alone, and the `anki-mcp` working copy is not touched.
+The script first checks that the dump has at least one user folder, that each holds `collection.anki2` and `media.db`, that neither has a non-empty `-wal` or `-journal` file next to it (a raw copy, not a dump), and that no user or `media` folder is a symbolic link; otherwise it stops nothing and exits non-zero. It then stops `anki-mcp` and `anki-sync`, puts each user folder of the dump into the sync server's volume, and starts again the services that were running or restarting. If `anki-sync` was not, it says that the server stays stopped. An existing folder is not deleted: it is moved aside as `.<user>.before-restore-<UTC time>`. Users that are not in the dump are left alone, and the `anki-mcp` working copy is not touched.
 
-For each user it prints `<user>: restored with <n> media files, previous folder moved to <name>` (or `no previous folder`), and at the end `restored from <dir>`. If a user fails, it prints a `failed:` line and exits non-zero.
+For each user it prints `<user>: restored with <n> media files, previous folder moved to <name>` (or `no previous folder`), and at the end `restored from <dir>`. If a user fails, it prints a `failed:` line and exits non-zero; other users in the dump may already have been restored.
+
+After a failed or interrupted run (for example a reboot), list the volume before you start the server:
+
+```sh
+docker compose run --rm -T --no-deps --entrypoint ls anki-sync -A /data
+```
+
+Every `<user>` must be there: without it the server serves an empty collection. If one is missing, run the restore again, or rename its `.<user>.before-restore-<UTC time>` back as under [Undoing a restore](#undoing-a-restore).
 
 ### Procedure
 
@@ -81,7 +91,7 @@ docker compose stop anki-sync
 docker compose run --rm -T --no-deps --entrypoint ls anki-sync -A /data
 ```
 
-Move the restored folder aside, then rename the old one back. Its write-ahead log files travel with it.
+Move the restored folder aside, then rename the old one back. Its write-ahead log files travel with it. If `.<user>.undone-restore` is left from an earlier undo, [remove it](#removing-moved-aside-folders) first: the first command fails while it exists.
 
 ```sh
 docker compose run --rm -T --no-deps --entrypoint mv anki-sync -T /data/<user> /data/.<user>.undone-restore
@@ -145,15 +155,15 @@ The version is `x-anki-version` in `docker-compose.yml`, and it must match your 
 
 1. [Dump](#backup) into a new, empty directory before you deploy.
 2. Deploy, and update the desktop and phone clients together with the server.
-3. If you have to roll back across the version change, deploy the previous SHA and then [restore](#restore) the dump from step 1. Whether an older server opens a collection written by a newer version is untested.
+3. If you have to roll back across the version change, deploy the previous SHA and then [restore](#restore) the dump from step 1. A SHA from before `scripts/restore-collection.sh` was added does not have the script: take it with `git show <newer SHA>:scripts/restore-collection.sh > scripts/restore-collection.sh`, run it with `sh`, and delete it afterwards. Whether an older server opens a collection written by a newer version is untested.
 
 ## Monitoring
 
-Both checks go to `anki-mcp` and need no token. `MCP_BASE_URL` is its public URL, as in `.env`.
+Both checks go to `anki-mcp` and need no token. `<MCP_BASE_URL>` is its public URL, the value of `MCP_BASE_URL` in `.env`.
 
 ```sh
-curl -i "$MCP_BASE_URL/health"
-curl -i -X POST "$MCP_BASE_URL/mcp"
+curl -i "<MCP_BASE_URL>/health"
+curl -i -X POST "<MCP_BASE_URL>/mcp"
 ```
 
 | Request | Expected answer |
