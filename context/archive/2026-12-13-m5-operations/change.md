@@ -1,10 +1,10 @@
 ---
 change_id: m5-operations
 title: Operations (plan phase 7)
-status: impl_reviewed
+status: archived
 created: 2026-12-13
 updated: 2026-12-13
-archived_at: null
+archived_at: 2026-12-13T13:35:07Z
 ---
 
 ## Notes
