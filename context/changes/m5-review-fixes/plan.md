@@ -422,11 +422,11 @@ None. No config, schema or volume change. Callers that relied on `skipped` listi
 
 #### Automated
 
-- [ ] 4.1 CI is green on the PR (tests, secret scan, smoke test)
+- [x] 4.1 CI is green on the PR (tests, secret scan, smoke test)
 
 #### Manual
 
-- [ ] 4.2 `/10x-impl-review` has no open critical finding and the PR is merged
-- [ ] 4.3 Deployed with `scripts/deploy.sh <full SHA>` in the private plan's window; `/health` answers 200
-- [ ] 4.4 A `record_audio` `dry_run` on the default selection reports `remaining` equal to the notes that still need audio (no notes without audio text counted), so it can reach 0
-- [ ] 4.5 F5, F7, F8 and F9 ticked in the archived `review-fixes.md` and the change noted in the plan status
+- [x] 4.2 `/10x-impl-review` has no open critical finding and the PR is merged
+- [x] 4.3 Deployed with `scripts/deploy.sh <full SHA>` in the private plan's window; `/health` answers 200
+- [x] 4.4 A `record_audio` `dry_run` on the default selection reports `remaining` equal to the notes that still need audio (no notes without audio text counted), so it can reach 0
+- [x] 4.5 F5, F7, F8 and F9 ticked in the archived `review-fixes.md` and the change noted in the plan status

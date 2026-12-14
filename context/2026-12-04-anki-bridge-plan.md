@@ -1,7 +1,7 @@
 # anki-bridge: self-hosted Anki sync + MCP server for Claude
 
 **Date:** 2026-12-04
-**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/archive/2026-12-08-m3-images-deploy/`), phase 6 done (merged 2026-12-11, PRs #10 and #11, deployed 2026-12-13, last check 2026-12-14, `context/archive/2026-12-14-m5-write-tools-audio/`), phase 7 done in the repo (2026-12-13, `context/archive/2026-12-13-m5-operations/`)
+**Status:** In progress: phase 1 done (2026-12-04), phase 2 done (2026-12-07, `context/archive/2026-12-07-m2-mcp-readonly/`), phase 3 done in the repo (2026-12-08, `context/archive/2026-12-08-m3-images-deploy/`), phase 6 done (merged 2026-12-11, PRs #10 and #11, deployed 2026-12-13, last check 2026-12-14, `context/archive/2026-12-14-m5-write-tools-audio/`), phase 7 done in the repo (2026-12-13, `context/archive/2026-12-13-m5-operations/`), phase 6 review fixes F5, F7, F8 and F9 done (PR #13, merged and deployed, `context/changes/m5-review-fixes/`)
 **Where this file lives:** `context/2026-12-04-anki-bridge-plan.md` (public repo); each phase is worked as a change in `context/changes/<change-id>/`
 
 > **For agentic workers:** work phase by phase, in order. Each phase ends with acceptance criteria; do not start the next phase until they pass. Steps use checkbox (`- [ ]`) syntax for tracking. Docs and comments in English.
