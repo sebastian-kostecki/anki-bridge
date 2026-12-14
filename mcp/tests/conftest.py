@@ -108,14 +108,17 @@ class Deck:
         kind: int = 1,
         seconds: float = 1,
         last_ivl: int = 1,
+        ivl: int = 1,
+        card: int = 0,
     ) -> None:
         stamp = when.timestamp() if when else time.time() - days_ago * 86400
         self.col.db.execute(
             "insert into revlog (id,cid,usn,ease,ivl,lastIvl,factor,time,type) "
-            "values (?,?,-1,?,1,?,2500,?,?)",
+            "values (?,?,-1,?,?,?,2500,?,?)",
             int(stamp * 1000) + next(self._revlog_ids),
-            self.col.get_note(note_id).cards()[0].id,
+            self.col.get_note(note_id).cards()[card].id,
             ease,
+            ivl,
             last_ivl,
             int(seconds * 1000),
             kind,
@@ -145,9 +148,25 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
+class SyncServer:
+    def __init__(self, url: str, process: subprocess.Popen) -> None:
+        self.url = url
+        self._process = process
+
+    def stop(self) -> None:
+        self._process.kill()
+        self._process.wait()
+
+
 @pytest.fixture
-def sync_server(tmp_path_factory):
+def sync_server(stoppable_sync_server: SyncServer) -> str:
     """URL of a fresh, empty `python -m anki.syncserver`."""
+    return stoppable_sync_server.url
+
+
+@pytest.fixture
+def stoppable_sync_server(tmp_path_factory):
+    """The server behind sync_server, for tests that stop it."""
     port = _free_port()
     env = os.environ | {
         "SYNC_USER1": f"{SYNC_USER}:{SYNC_PASSWORD}",
@@ -163,6 +182,7 @@ def sync_server(tmp_path_factory):
         stderr=subprocess.DEVNULL,
     )
     url = f"http://127.0.0.1:{port}/"
+    server = SyncServer(url, process)
     try:
         for _ in range(100):
             try:
@@ -172,7 +192,6 @@ def sync_server(tmp_path_factory):
                 time.sleep(0.1)
         else:
             pytest.fail("the sync server did not start")
-        yield url
+        yield server
     finally:
-        process.kill()
-        process.wait()
+        server.stop()
