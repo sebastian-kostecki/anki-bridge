@@ -141,6 +141,19 @@ def test_an_existing_file_is_reused_without_a_call(col, deck, settings):
     assert media_files(col) == {SENTENCE_FILE: b"ID3 made earlier"}
 
 
+def test_the_note_gets_the_name_the_media_folder_holds(col, deck, settings):
+    note_id = spoken(deck, SENTENCE)
+    # An empty file is no recording, and the library stores beside it.
+    (Path(col.media.dir()) / SENTENCE_FILE).write_bytes(b"")
+
+    result = record_audio(col, settings, FakeTTS())
+
+    assert result["recorded"] == [note_id]
+    name = recording(col, note_id).removeprefix("[sound:").removesuffix("]")
+    assert name != SENTENCE_FILE
+    assert media_files(col) == {SENTENCE_FILE: b"", name: b"ID3" + SENTENCE.encode()}
+
+
 def test_the_audio_text_is_sent_as_plain_text(col, deck, settings):
     spoken(deck, "<div><b>Look</b> into&nbsp;it.</div>")
     tts = FakeTTS()

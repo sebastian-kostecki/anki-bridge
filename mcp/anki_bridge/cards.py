@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
@@ -295,6 +295,12 @@ def scope_cards(col: Collection, settings: Settings) -> list[tuple[int, int]]:
             f"select id, nid from cards where did in {decks} or odid in {decks}"
         )
     ]
+
+
+def scope_notes(col: Collection, settings: Settings) -> Iterator[Note]:
+    """Every note under the parent deck, in note-id order."""
+    for note_id in sorted({note_id for _, note_id in scope_cards(col, settings)}):
+        yield col.get_note(note_id)
 
 
 def parent_deck_id(col: Collection, settings: Settings) -> int:

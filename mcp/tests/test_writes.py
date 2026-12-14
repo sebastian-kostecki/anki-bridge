@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import dataclasses
+import random
+import shutil
+import string
 
 import pytest
 
+# anki.collection must be imported before other anki modules.
+from anki.collection import Collection
+
+from anki_bridge import similar
 from anki_bridge.cards import cloze_gaps, get_notes, read_note
 from anki_bridge.errors import NotFound, ValidationFailed
 from anki_bridge.similar import find_similar
@@ -434,6 +441,152 @@ def test_a_card_is_compared_with_earlier_ones_of_the_call(
     assert col.note_count() == 1
 
 
+def outcome(col, settings, results) -> dict:
+    """The results of one or more add_cards calls, with the id of a note added in
+    them replaced by its position in added."""
+    added = [note_id for result in results for note_id in result["added"]]
+    position = {note_id: f"added {index}" for index, note_id in enumerate(added)}
+    return {
+        "added": [read_note(col.get_note(note_id), settings) for note_id in added],
+        "skipped": [
+            (
+                entry["card"],
+                [
+                    (position.get(match["id"], match["id"]), match["score"])
+                    for match in entry["similar_to"]
+                ],
+            )
+            for result in results
+            for entry in result["skipped"]
+        ],
+    }
+
+
+def test_a_batch_gives_the_same_result_as_one_by_one(
+    col, words, settings, tmp_path, monkeypatch
+):
+    word_note = words.add("look into", "zbadać")
+    key_note = words.add(
+        "-", front="upewnij się" + PROMPT, back=KEY_SENTENCE, deck="Angielski::Rozmowy"
+    )
+    sentence_note = words.add("I will call you tomorrow.", "Zadzwonię jutro.")
+    cloze_note = words.add_cloze("I depend {{c1::on}} you.", "zależę od ciebie")
+    # More than MAX_MATCHES, with unequal scores and equal ones.
+    reports = [
+        words.add(f"Please send me the report number {number}.", "raport")
+        for number in [*range(100, 112), *range(1, 14)]
+    ]
+
+    crowded = sentence("Please send me the report number.", "Czekam na zestawienie.")
+    near_miss = sentence("I will see you tomorrow.", "Spotkamy się nazajutrz.")
+    batch = [
+        sentence("The train was late again.", "Pociąg znów się spóźnił."),
+        word("look into", "prześledzić dokładnie"),
+        keyed(NEW_SENTENCE, "make sure", "Zamkniesz na noc?"),
+        sentence("I will call you tomorrow!", "Odezwę się nazajutrz rano."),
+        {"cloze": "I depend {{c1::on}} you.", "hint": "polegam", "tags": ["zwrot"]},
+        word("give up", "poddać się", example="Never give up."),
+        keyed("My neighbour would not surrender.", "to give up", "Sąsiad walczył."),
+        sentence("Could you water the plants on Sunday?", "Podlejesz kwiaty?"),
+        sentence("Could you water the plants on Sunday", "Zajmiesz się roślinami?"),
+        near_miss,
+        crowded,
+        {
+            "cloze": "The museum opens {{c1::at}} noon.",
+            "hint": "otwierają w południe",
+            "tags": ["zwrot"],
+        },
+        sentence("The museum opens at noon!", "Wejście od dwunastej."),
+        # Only the native meaning is alike.
+        sentence("Ring me at dawn, would you?", "Zadzwonię jutro."),
+    ]
+
+    # The scenarios are real: a near miss, and more matches than are returned.
+    assert find_similar(col, settings, near_miss["en"], near_miss["native"]) == []
+    (close,) = find_similar(
+        col, settings, near_miss["en"], near_miss["native"], threshold=75
+    )
+    assert close["id"] == sentence_note
+    with monkeypatch.context() as patch:
+        patch.setattr(similar, "MAX_MATCHES", 100)
+        found = find_similar(col, settings, crowded["en"], crowded["native"])
+    assert len(found) == len(reports) > similar.MAX_MATCHES
+    assert len({match["score"] for match in found}) > 1
+
+    col.close()
+    shutil.copy(tmp_path / "synthetic.anki2", tmp_path / "copy.anki2")
+    col.reopen()
+    other = Collection(str(tmp_path / "copy.anki2"))
+    try:
+        together = outcome(col, settings, [add_cards(col, settings, WORDS, batch)])
+        one_by_one = outcome(
+            other,
+            settings,
+            [add_cards(other, settings, WORDS, [card]) for card in batch],
+        )
+    finally:
+        other.close()
+
+    assert together == one_by_one
+
+    assert [read["en"] for read in together["added"]] == [
+        "The train was late again.",
+        "give up",
+        "Could you water the plants on Sunday?",
+        "I will see you tomorrow.",
+        "The museum opens at noon.",
+    ]
+    skipped = together["skipped"]
+    assert [card for card, _ in skipped] == [
+        batch[index] for index in (1, 2, 3, 4, 6, 8, 10, 12, 13)
+    ]
+    matched = [[note for note, _ in matches] for _, matches in skipped]
+    crowd = matched.pop(6)
+    assert matched == [
+        [word_note],
+        [key_note],
+        [sentence_note],
+        [cloze_note],
+        ["added 1"],
+        ["added 2"],
+        ["added 4"],
+        [sentence_note],
+    ]
+    assert len(crowd) == similar.MAX_MATCHES
+    assert crowd == [match["id"] for match in found[: similar.MAX_MATCHES]]
+
+
+def test_a_call_reads_each_note_once(col, words, settings, monkeypatch):
+    letters = random.Random(0)
+
+    def phrase() -> str:
+        """Random words, so that no two phrases are alike."""
+        return " ".join(
+            "".join(letters.choices(string.ascii_lowercase, k=8)) for _ in range(3)
+        )
+
+    texts = [(phrase(), phrase()) for _ in range(200)]
+    existing = [words.add(en, pl) for en, pl in texts]
+    cards = [sentence(f"{phrase()}.", phrase()) for _ in range(48)]
+    # One duplicate of a note in the collection and one of an earlier card.
+    cards += [sentence(*texts[0]), cards[0]]
+
+    reads = []
+    get_note = col.get_note
+
+    def counted(note_id):
+        reads.append(note_id)
+        return get_note(note_id)
+
+    monkeypatch.setattr(col, "get_note", counted)
+
+    result = add_cards(col, settings, WORDS, cards)
+
+    assert len(result["added"]) == 48
+    assert len(result["skipped"]) == 2
+    assert sorted(reads) == sorted(existing + result["added"])
+
+
 @pytest.mark.parametrize(
     "target", ["Angielski::Missing", "Missing", "Other", "AngielskiPlus"]
 )
@@ -447,6 +600,17 @@ def test_a_deck_that_may_not_take_cards_is_refused(col, words, settings, target)
 
     assert col.note_count() == 0
     assert sorted(d.name for d in col.decks.all_names_and_ids()) == decks
+
+
+def test_a_filtered_deck_under_the_parent_is_refused(col, words, settings):
+    # Its name passes the parent check.
+    target = f"{settings.parent_deck}::Cram"
+    col.decks.new_filtered(target)
+
+    with pytest.raises(ValidationFailed, match="filtered"):
+        add_cards(col, settings, target, [WORD])
+
+    assert col.note_count() == 0
 
 
 def test_the_parent_deck_itself_takes_cards(col, words, settings):
