@@ -39,7 +39,7 @@ from .cards import (
 )
 from .config import Settings
 from .errors import NotFound, ValidationFailed
-from .similar import find_similar
+from .similar import Pool, scope_notes
 
 MAX_CARDS = 50
 # What Anki removes from a field when it saves a note.
@@ -60,20 +60,28 @@ def _target_deck(col: Collection, settings: Settings, deck: str) -> int:
     return deck_id
 
 
-def _phrase_pool(col: Collection, settings: Settings) -> defaultdict[str, list[int]]:
-    """Notes under the parent deck by the normalized "en" they read as."""
-    pool: defaultdict[str, list[int]] = defaultdict(list)
-    for note_id in {note_id for _, note_id in scope_cards(col, settings)}:
-        en = read_note(col.get_note(note_id), settings)["en"]
-        pool[normalize_phrase(en)].append(note_id)
-    return pool
+def _add_phrase(
+    phrases: defaultdict[str, list[int]], settings: Settings, note: Note
+) -> None:
+    """File the note under the normalized "en" it reads as."""
+    phrases[normalize_phrase(read_note(note, settings)["en"])].append(note.id)
+
+
+def _pools(
+    col: Collection, settings: Settings
+) -> tuple[Pool, defaultdict[str, list[int]]]:
+    """The notes under the parent deck, each read once: as a pool for the fuzzy
+    comparison, and by their phrase."""
+    comparison = Pool(settings)
+    phrases: defaultdict[str, list[int]] = defaultdict(list)
+    for note in scope_notes(col, settings):
+        comparison.add(note)
+        _add_phrase(phrases, settings, note)
+    return comparison, phrases
 
 
 def _duplicates(
-    col: Collection,
-    settings: Settings,
-    card: NewCard,
-    pool: Mapping[str, list[int]],
+    card: NewCard, comparison: Pool, phrases: Mapping[str, list[int]]
 ) -> list[dict]:
     """{id, score} of the notes that already teach the card, best first.
 
@@ -81,10 +89,10 @@ def _duplicates(
     """
     scores = {
         match["id"]: match["score"]
-        for match in find_similar(col, settings, card.sentence, card.native)
+        for match in comparison.matches(card.sentence, card.native)
     }
     if card.phrase is not None:
-        for note_id in pool.get(normalize_phrase(card.phrase), ()):
+        for note_id in phrases.get(normalize_phrase(card.phrase), ()):
             scores[note_id] = 100.0
     return [
         {"id": note_id, "score": score}
@@ -131,15 +139,18 @@ def add_cards(
     # All of them first: a missing note type or field must not stop halfway.
     notes = [new_note(col, card) for card in built]
 
-    pool = _phrase_pool(col, settings)
+    comparison, phrases = _pools(col, settings)
     added, skipped = [], []
     for given, card, note in zip(cards, built, notes):
-        if similar_to := _duplicates(col, settings, card, pool):
+        if similar_to := _duplicates(card, comparison, phrases):
             skipped.append({"card": dict(given), "similar_to": similar_to})
             continue
         col.add_note(note, deck_id)
         added.append(note.id)
-        pool[normalize_phrase(card.en)].append(note.id)
+        # As Anki saved it, which is how a later call would read it.
+        saved = col.get_note(note.id)
+        comparison.add(saved)
+        _add_phrase(phrases, settings, saved)
     result = {"added": added, "skipped": skipped}
 
     if record_audio:

@@ -6,9 +6,12 @@ New and suspended cards count too: they can still be duplicates.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass
 
 # anki.collection must be imported before other anki modules.
 from anki.collection import Collection
+from anki.notes import Note
 from rapidfuzz import fuzz
 
 from . import cards
@@ -41,14 +44,10 @@ def _score(wanted: list[str], found: list[str]) -> float:
     )
 
 
-def find_similar(
-    col: Collection,
-    settings: Settings,
-    text: str,
-    native: str | None = None,
-    threshold: float | None = None,
-) -> list[dict]:
-    """Best matches first. The score (0-100) is the higher of the two languages."""
+def _query(
+    settings: Settings, text: str, native: str | None, threshold: float | None
+) -> tuple[float, list[str], list[str]]:
+    """The checked input of a comparison: threshold, English and native variants."""
     if threshold is None:
         threshold = settings.similarity_threshold
     if not 0 <= threshold <= 100:
@@ -59,30 +58,93 @@ def find_similar(
     wanted = _english(text)
     if not wanted:
         raise ValidationFailed("text is empty")
-    wanted_native = _native(native) if native else []
+    return threshold, wanted, _native(native) if native else []
 
-    matches = []
-    for note_id in sorted({note_id for _, note_id in cards.scope_cards(col, settings)}):
-        note = col.get_note(note_id)
-        front, back = cards.front_and_back(note, settings)
-        if note.note_type()["name"] == settings.cloze_note_type:
-            read = cards.read_note(note, settings)
+
+@dataclass(frozen=True)
+class _Entry:
+    """What one comparison needs of a note."""
+
+    note_id: int
+    front: str
+    back: str
+    english: list[str]
+    native: list[str]
+
+
+class Pool:
+    """Notes to compare with, each read and normalized once, when it is added."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._entries: list[_Entry] = []
+
+    def add(self, note: Note) -> None:
+        front, back = cards.front_and_back(note, self._settings)
+        if note.note_type()["name"] == self._settings.cloze_note_type:
+            read = cards.read_note(note, self._settings)
             sentence, meaning = read["en"], read["pl"]
         else:
             # Not read_note: it prefers a key phrase over the sentence.
             sentence = cards.english_phrase(back)
             meaning = cards.native_meaning(front)
-        score = _score(wanted, _english(sentence))
-        if wanted_native:
-            score = max(score, _score(wanted_native, _native(meaning)))
-        if score >= threshold:
-            matches.append(
-                {
-                    "id": note_id,
-                    "front": cards.html_to_text(front),
-                    "back": cards.html_to_text(back),
-                    "score": round(score, 1),
-                }
+        self._entries.append(
+            _Entry(
+                note_id=note.id,
+                front=cards.html_to_text(front),
+                back=cards.html_to_text(back),
+                english=_english(sentence),
+                native=_native(meaning),
             )
-    matches.sort(key=lambda match: (-match["score"], match["id"]))
-    return matches[:MAX_MATCHES]
+        )
+
+    def matches(
+        self, text: str, native: str | None = None, threshold: float | None = None
+    ) -> list[dict]:
+        """Best matches first. The score (0-100) is the higher of the two languages."""
+        threshold, wanted, wanted_native = _query(
+            self._settings, text, native, threshold
+        )
+        matches = []
+        for entry in self._entries:
+            score = _score(wanted, entry.english)
+            if wanted_native:
+                score = max(score, _score(wanted_native, entry.native))
+            if score >= threshold:
+                matches.append(
+                    {
+                        "id": entry.note_id,
+                        "front": entry.front,
+                        "back": entry.back,
+                        "score": round(score, 1),
+                    }
+                )
+        matches.sort(key=lambda match: (-match["score"], match["id"]))
+        return matches[:MAX_MATCHES]
+
+
+def scope_notes(col: Collection, settings: Settings) -> Iterator[Note]:
+    """Every note under the parent deck, in note-id order."""
+    for note_id in sorted({note_id for _, note_id in cards.scope_cards(col, settings)}):
+        yield col.get_note(note_id)
+
+
+def build_pool(col: Collection, settings: Settings) -> Pool:
+    """A pool of every note under the parent deck."""
+    pool = Pool(settings)
+    for note in scope_notes(col, settings):
+        pool.add(note)
+    return pool
+
+
+def find_similar(
+    col: Collection,
+    settings: Settings,
+    text: str,
+    native: str | None = None,
+    threshold: float | None = None,
+) -> list[dict]:
+    """Best matches first. The score (0-100) is the higher of the two languages."""
+    # Before the notes are read: a refused input costs nothing.
+    _query(settings, text, native, threshold)
+    return build_pool(col, settings).matches(text, native, threshold)
