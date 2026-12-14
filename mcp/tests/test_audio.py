@@ -250,12 +250,12 @@ def test_a_dry_run_counts_the_characters_of_one_limited_call(col, deck, settings
 
 
 def test_a_dry_run_needs_no_client(col, deck, settings):
-    note_id = spoken(deck, SENTENCE, "[sound:old.mp3]")
+    note_id = spoken(deck, SENTENCE, "[sound:el_0123.mp3]")
 
     result = record_audio(col, settings, None, note_ids=[note_id], dry_run=True)
 
     assert result["characters"] == len(SENTENCE)
-    assert recording(col, note_id) == "[sound:old.mp3]"
+    assert recording(col, note_id) == "[sound:el_0123.mp3]"
 
 
 # Which notes are recorded
@@ -316,7 +316,7 @@ def test_an_invalid_query_is_refused(col, deck, settings):
 
 
 def test_given_note_ids_are_recorded_again(col, deck, settings):
-    note_id = spoken(deck, SENTENCE, "[sound:old.mp3]")
+    note_id = spoken(deck, SENTENCE, "[sound:el_0123.mp3]")
 
     result = record_audio(col, settings, FakeTTS(), note_ids=[note_id])
 
@@ -442,6 +442,105 @@ def test_audio_with_nowhere_to_go_is_not_paid_for(col, deck, settings):
     assert failure["id"] == note_id
     assert "Missing" in failure["reason"]
     assert tts.texts == []
+
+
+# What a recording may replace, how long it may be and what a failure leaves
+
+FOREIGN = [
+    pytest.param('<img src="x.png">', id="image"),
+    pytest.param("[sound:other.mp3]", id="other sound"),
+    pytest.param("my own words", id="text"),
+    pytest.param("[sound:el_0123.mp3]<br>[sound:other.mp3]", id="beside ours"),
+]
+
+
+@pytest.mark.parametrize("content", FOREIGN)
+def test_a_field_with_foreign_content_is_left_alone(col, deck, settings, content):
+    note_id = spoken(deck, SENTENCE, content)
+    tts = FakeTTS()
+
+    dry = record_audio(col, settings, tts, note_ids=[note_id], dry_run=True)
+    result = record_audio(col, settings, tts, note_ids=[note_id])
+
+    assert dry["characters"] == 0
+    assert result["recorded"] == []
+    (failure,) = result["failed"]
+    assert failure["id"] == note_id
+    assert "clear it in Anki" in failure["reason"]
+    assert tts.texts == []
+    assert recording(col, note_id) == content
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[sound:el_0123456789abcdef.mp3]",
+        f"[sound:el_0123456789abcdef-{'a1' * 20}.mp3]",
+        " [sound:el_0123.mp3]\n[sound:el_4567.mp3] ",
+    ],
+)
+def test_an_earlier_recording_is_replaced(col, deck, settings, content):
+    note_id = spoken(deck, SENTENCE, content)
+
+    result = record_audio(col, settings, FakeTTS(), note_ids=[note_id])
+
+    assert result["recorded"] == [note_id]
+    assert recording(col, note_id) == f"[sound:{SENTENCE_FILE}]"
+
+
+def test_a_field_filled_during_the_recording_is_not_overwritten(col, deck, settings):
+    note_id = spoken(deck, SENTENCE)
+
+    def fill() -> None:
+        note = col.get_note(note_id)
+        note["Nagranie"] = "[sound:other.mp3]"
+        col.update_note(note)
+
+    result = record(col, settings, FakeTTS(), [note_id], sync=fill)
+
+    assert result["recorded"] == []
+    (failure,) = result["failed"]
+    assert failure["id"] == note_id
+    assert "clear it in Anki" in failure["reason"]
+    assert recording(col, note_id) == "[sound:other.mp3]"
+
+
+def test_a_text_over_500_characters_is_not_sent(col, deck, settings):
+    longest, too_long = "a" * 499 + ".", "b" * 500 + "."
+    fits = spoken(deck, longest)
+    refused = spoken(deck, too_long)
+    tts = FakeTTS()
+
+    dry = record_audio(col, settings, tts, dry_run=True)
+    result = record_audio(col, settings, tts)
+
+    assert dry["characters"] == 500
+    assert result["recorded"] == [fits]
+    (failure,) = result["failed"]
+    assert failure["id"] == refused
+    assert "500 characters" in failure["reason"]
+    assert tts.texts == [longest]
+    assert recording(col, refused) == ""
+
+
+def test_a_partly_written_file_is_removed(col, deck, settings, monkeypatch):
+    note_id = spoken(deck, SENTENCE)
+    tts = FakeTTS()
+
+    def write_a_part(name: str, data: bytes) -> str:
+        (Path(col.media.dir()) / name).write_bytes(data[:2])
+        raise OSError("synthetic: disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(col.media, "write_data", write_a_part)
+        failed = record_audio(col, settings, tts)
+
+    assert failed["failed"] == [{"id": note_id, "reason": "cannot store the audio file"}]
+    assert media_files(col) == {}
+
+    assert record_audio(col, settings, tts)["recorded"] == [note_id]
+    assert tts.texts == [SENTENCE, SENTENCE]
+    assert media_files(col) == {SENTENCE_FILE: b"ID3" + SENTENCE.encode()}
 
 
 # The ElevenLabs client, against a stub on this machine

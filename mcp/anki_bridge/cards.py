@@ -504,10 +504,17 @@ def _basic_card(card: Mapping, settings: Settings) -> NewCard:
     if "note" in text and variant != {"note"}:
         back += f"<br><small>{_html(text['note'])}</small>"
 
+    audio = text.get("audio", audio)
+    # A longer text would never be recorded.
+    if len(audio) > MAX_TEXT:
+        raise ValidationFailed(
+            f"the audio text takes at most {MAX_TEXT} characters: shorten example "
+            "or give a shorter audio"
+        )
     fields = {
         settings.field_front: front,
         settings.field_back: back,
-        settings.field_audio_text: _html(text.get("audio", audio)),
+        settings.field_audio_text: _html(audio),
         settings.field_audio_file: "",
     }
     return _checked(

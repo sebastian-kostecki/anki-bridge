@@ -37,6 +37,7 @@ _WRITE = {
 _OVERWRITE = _WRITE | {"destructiveHint": True}
 # Also calls the text-to-speech API.
 _ONLINE_WRITE = _WRITE | {"openWorldHint": True}
+_ONLINE_OVERWRITE = _OVERWRITE | {"openWorldHint": True}
 # None is a value of tts: audio is not configured.
 _FROM_SETTINGS = object()
 
@@ -217,7 +218,8 @@ def create_server(
         Both shapes take audio (optional): the text of the audio field, when it
         should not be the default (en; word card: en and example; cloze: the
         sentence without the gap markers). tags is a non-empty list of tags
-        without spaces. Each text takes at most 500 characters.
+        without spaces. Each text takes at most 500 characters, and so does the
+        audio text, also when it is the default.
 
         record_audio (default true) records the audio text of the new notes
         with a text-to-speech service that is paid per character. When audio is
@@ -312,7 +314,7 @@ def create_server(
         """
         return in_session(lambda col: writes.remove_tags(col, note_ids, tags))
 
-    @mcp.tool(annotations=_ONLINE_WRITE)
+    @mcp.tool(annotations=_ONLINE_OVERWRITE)
     def record_audio(
         note_ids: list[int] | None = None,
         query: str | None = None,
@@ -328,6 +330,10 @@ def create_server(
         selection and cannot widen it. note_ids (up to 100) picks notes instead,
         and records them again even when they have a recording; pass note_ids or
         query, not both. One call records a limited number of notes.
+
+        Only a recording made by this tool is replaced: a note whose audio file
+        field holds anything else is left alone and is in failed. A note whose
+        audio text is over 500 characters is in failed too, without a request.
 
         Returns {recorded, skipped, failed: [{id, reason}], remaining, media}:
         skipped notes have no audio text, remaining counts the selected notes

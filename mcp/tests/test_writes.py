@@ -459,6 +459,24 @@ def test_an_invalid_card_refuses_the_whole_call(col, words, settings, card):
     assert col.note_count() == 0
 
 
+def test_a_word_card_with_a_too_long_audio_text_is_refused(col, words, settings):
+    # "look into. " and the example: 501 characters.
+    long = word(example="x" * 489 + ".")
+
+    with pytest.raises(ValidationFailed, match=r"cards\[1\]: .*example.*audio"):
+        add_cards(col, settings, WORDS, [NOTE, long])
+    assert col.note_count() == 0
+
+    note_id = only_added(col, settings, long | {"audio": "Look into it."})
+    assert col.get_note(note_id)["Audio"] == "Look into it."
+
+
+def test_a_word_card_audio_text_of_500_characters_is_taken(col, words, settings):
+    note_id = only_added(col, settings, word(example="x" * 488 + "."))
+
+    assert len(col.get_note(note_id)["Audio"]) == 500
+
+
 def test_the_number_of_cards_per_call_is_limited(col, words, settings):
     with pytest.raises(ValidationFailed, match="50"):
         add_cards(col, settings, WORDS, [WORD] * 51)
