@@ -543,12 +543,8 @@ def _cloze_card(card: Mapping, settings: Settings) -> NewCard:
     sentence = _check_phrase(_one_line(_CLOZE.sub(r"\1", cloze)), "cloze")
     hint = _check_text(given.get("hint"), "hint")
     audio = _check_text(given["audio"], "audio") if "audio" in given else sentence
-    # Kept as given, unless HTML would read a part of it as markup.
-    if _plain_line(cloze) != _one_line(cloze):
-        cloze = _html(cloze)
-
     fields = {
-        settings.cloze_field_text: cloze,
+        settings.cloze_field_text: _html(cloze),
         settings.cloze_field_hint: _html(hint),
         settings.field_audio_text: _html(audio),
         settings.field_audio_file: "",

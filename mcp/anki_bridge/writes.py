@@ -178,6 +178,18 @@ def _check_gaps(
         raise ValidationFailed(f"the cloze text lacks {gaps} with something in it")
 
 
+def _check_media(
+    col: Collection, note: Note, key: str, before: str, after: str
+) -> None:
+    """Refuse a new value without a media file that the old one referred to."""
+    kept = set(col.media.files_in_str(note.mid, after))
+    for name in col.media.files_in_str(note.mid, before):
+        if name not in kept:
+            raise ValidationFailed(
+                f"{key} would lose {name}: keep the reference, or remove it in Anki"
+            )
+
+
 def update_note(
     col: Collection, settings: Settings, note_id: int, fields: Mapping[str, str]
 ) -> dict:
@@ -185,8 +197,9 @@ def update_note(
 
     For a cloze note, front is the cloze text and back the hint. The note must
     still read to an "en" and a "pl" afterwards, and a new cloze text must keep
-    every gap number the old one had, with at least one gap in any case;
-    otherwise nothing is saved. The audio file field is never touched.
+    every gap number the old one had, with at least one gap in any case, and a
+    new value must keep every media reference its field had; otherwise nothing
+    is saved. The audio file field is never touched.
 
     Returns the note as get_notes does, plus audio_outdated: true when the
     audio text changed, or when front or back changed and no audio was passed.
@@ -224,6 +237,9 @@ def update_note(
         if "front" in changed and note_type["name"] == settings.cloze_note_type:
             field = names["front"]
             _check_gaps(col, note_type, field, before[field], note[field])
+        for key in given:
+            if key in changed:
+                _check_media(col, note, key, before[names[key]], note[names[key]])
         col.update_note(note)
 
     outdated = "audio" in changed or ("audio" not in given and bool(changed))

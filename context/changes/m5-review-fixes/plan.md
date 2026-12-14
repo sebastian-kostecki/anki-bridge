@@ -400,23 +400,23 @@ None. No config, schema or volume change. Callers that relied on `skipped` listi
 
 #### Automated
 
-- [x] 2.1 Full suite passes: `scripts/test.sh`
-- [x] 2.2 Audio tests pass: `scripts/test.sh tests/test_audio.py`
+- [x] 2.1 Full suite passes: `scripts/test.sh` — 5840c0e
+- [x] 2.2 Audio tests pass: `scripts/test.sh tests/test_audio.py` — 5840c0e
 
 #### Manual
 
-- [x] 2.3 The `record_audio` docstring and the bridge plan's `record_audio` row say the same about default selection, `skipped` and `remaining`
+- [x] 2.3 The `record_audio` docstring and the bridge plan's `record_audio` row say the same about default selection, `skipped` and `remaining` — 5840c0e
 
 ### Phase 3: Writer guards (F8, F5 update_note)
 
 #### Automated
 
-- [ ] 3.1 Full suite passes: `scripts/test.sh`
-- [ ] 3.2 Card and writer tests pass: `scripts/test.sh tests/test_cards.py tests/test_writes.py`
+- [x] 3.1 Full suite passes: `scripts/test.sh`
+- [x] 3.2 Card and writer tests pass: `scripts/test.sh tests/test_cards.py tests/test_writes.py`
 
 #### Manual
 
-- [ ] 3.3 The bridge plan's `update_note` row and the tool docstring both state the media-reference rule
+- [x] 3.3 The bridge plan's `update_note` row and the tool docstring both state the media-reference rule
 
 ### Phase 4: Release and checks
 

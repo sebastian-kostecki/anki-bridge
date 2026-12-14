@@ -273,6 +273,9 @@ def create_server(
         is the cloze text, which must keep every {{c1::...}}, {{c2::...}} gap it
         has, with something in each, and back is the hint.
 
+        A value that leaves out a sound or image its field refers to is refused
+        and nothing is saved.
+
         When you change the English, pass audio too; for cloze notes audio is
         the sentence en is read from. The note must still read to an English and
         a native text, otherwise nothing is saved.
