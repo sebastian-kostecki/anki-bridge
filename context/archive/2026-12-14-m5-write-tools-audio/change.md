@@ -1,10 +1,10 @@
 ---
 change_id: m5-write-tools-audio
 title: Write tools and audio (plan phase 6)
-status: impl_reviewed
+status: archived
 created: 2026-12-11
-updated: 2026-12-13
-archived_at: null
+updated: 2026-12-14
+archived_at: 2026-12-14T07:06:30Z
 ---
 
 ## Notes
@@ -17,4 +17,6 @@ Deviation from the plan (owner decision, 2026-12-11): a recording batch also sto
 
 Manual row 1.5 was accepted with a synthetic media set about 3.5 times the size of the real one.
 
-Deployed 2026-12-13. Row 4.3 was checked on the deployed server's real collection instead of a local copy; row 5.7 is accepted by the automated test (1.3). Row 5.5 (the per-call limit) waits for the first batch of more than `MAX_AUDIO_PER_CALL` cards.
+Deployed 2026-12-13. Row 4.3 was checked on the deployed server's real collection instead of a local copy; row 5.7 is accepted by the automated test (1.3). Row 5.5 (the per-call limit) was checked on 2026-12-14 with one call on 13 already recorded notes.
+
+The review follow-ups F5-F10 (`follow-ups/review-fixes.md`) are still open and go to a later change.

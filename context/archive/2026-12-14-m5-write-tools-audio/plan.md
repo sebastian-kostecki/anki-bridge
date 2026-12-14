@@ -487,6 +487,6 @@ Merge, deploy, run the first media download and verify the phase's outcome from 
 
 - [x] 5.3 The first media download finishes on the server within the memory limit and `sync_now` then reports media `synced` — 2026-12-13, well under the limit (numbers noted privately)
 - [x] 5.4 "dodaj karty do Anki" from the phone adds cards of both note types, skips a known duplicate, and the cards play audio after the next sync — 2026-12-13: 7 cards (3 basic, 4 cloze) added and recorded, a known phrase skipped, audio plays on the phone and on desktop
-- [ ] 5.5 `record_audio` stops at its per-call limit and reports `remaining`
+- [x] 5.5 `record_audio` stops at its per-call limit and reports `remaining` — 2026-12-14: one call with 13 note ids recorded 10 and reported `remaining` 3 (the files existed already, so nothing was sent to the API)
 - [x] 5.6 A typical `add_cards` batch with audio finishes within the connector's timeout (duration noted, limit lowered if needed) — 7 recordings in about 9 s (about 1.3 s each), the whole call well under the timeout; `MAX_AUDIO_PER_CALL` stays at 10
 - [x] 5.7 A read still answers when the sync back would have failed (or the automated test is accepted for it) — the automated test (1.3) is accepted for it
