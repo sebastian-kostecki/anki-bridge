@@ -354,8 +354,8 @@ None. No config, schema or volume change, and callers see the same results.
 
 #### Automated
 
-- [x] 2.1 Full suite passes: `scripts/test.sh`
-- [x] 2.2 The new tests pass: `scripts/test.sh tests/test_collection_sync.py tests/test_writes.py tests/test_audio.py`
+- [x] 2.1 Full suite passes: `scripts/test.sh` — e9d0a7d
+- [x] 2.2 The new tests pass: `scripts/test.sh tests/test_collection_sync.py tests/test_writes.py tests/test_audio.py` — e9d0a7d
 
 #### Manual
 
@@ -365,7 +365,7 @@ None. No config, schema or volume change, and callers see the same results.
 
 #### Automated
 
-- [ ] 3.1 CI is green on the PR (tests, secret scan, smoke test)
+- [x] 3.1 CI is green on the PR (tests, secret scan, smoke test)
 
 #### Manual
 
