@@ -602,6 +602,17 @@ def test_a_deck_that_may_not_take_cards_is_refused(col, words, settings, target)
     assert sorted(d.name for d in col.decks.all_names_and_ids()) == decks
 
 
+def test_a_filtered_deck_under_the_parent_is_refused(col, words, settings):
+    # Its name passes the parent check.
+    target = f"{settings.parent_deck}::Cram"
+    col.decks.new_filtered(target)
+
+    with pytest.raises(ValidationFailed, match="filtered"):
+        add_cards(col, settings, target, [WORD])
+
+    assert col.note_count() == 0
+
+
 def test_the_parent_deck_itself_takes_cards(col, words, settings):
     result = add_cards(col, settings, "Angielski", [WORD])
 

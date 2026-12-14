@@ -315,11 +315,11 @@ Filled in during phases 1 and 2. Each break is reverted right after the run.
 | Behaviour | Break | Failing test | Result |
 |-----------|-------|--------------|--------|
 | In-batch duplicates (F6) | accepted note not added to the comparison pool | `test_a_card_is_compared_with_earlier_ones_of_the_call`, equivalence test | Red: the "similar sentence" case and the equivalence test; restored |
-| `timeout` media outcome | `MEDIA_SYNCED` returned instead of `MEDIA_TIMEOUT` | timeout test | |
-| Unreadable media database | `media_guard_ok` returns True on a read error | unreadable database test | |
-| Filtered-deck refusal | `is_filtered` check removed | filtered deck test | |
-| Name from `write_data` | `_write` result not kept | returned name test | |
-| `media_sync` command | `main()` not called under `__main__` | media_sync command test | |
+| `timeout` media outcome | `MEDIA_SYNCED` returned instead of `MEDIA_TIMEOUT` | timeout test || Red: the timeout test; restored |
+| Unreadable media database | `media_guard_ok` returns True on a read error | unreadable database test || Red: the unreadable database test; restored |
+| Filtered-deck refusal | `is_filtered` check removed | filtered deck test || Red: the filtered deck test; restored |
+| Name from `write_data` | `_write` result not kept | returned name test || Red: the returned name test; restored |
+| `media_sync` command | `main()` not called under `__main__` | media_sync command test || Red: both command tests (success and missing setting); restored |
 
 ## Migration Notes
 
@@ -341,9 +341,9 @@ None. No config, schema or volume change, and callers see the same results.
 
 #### Automated
 
-- [x] 1.1 Full suite passes: `scripts/test.sh`
-- [x] 1.2 Writer and similarity tests pass: `scripts/test.sh tests/test_writes.py tests/test_similar.py`
-- [x] 1.3 The equivalence and read-count tests pass: `scripts/test.sh tests/test_writes.py -k "one_by_one or reads_each_note"`
+- [x] 1.1 Full suite passes: `scripts/test.sh` — e7727f5
+- [x] 1.2 Writer and similarity tests pass: `scripts/test.sh tests/test_writes.py tests/test_similar.py` — e7727f5
+- [x] 1.3 The equivalence and read-count tests pass: `scripts/test.sh tests/test_writes.py -k "one_by_one or reads_each_note"` — e7727f5
 
 #### Manual
 
@@ -354,8 +354,8 @@ None. No config, schema or volume change, and callers see the same results.
 
 #### Automated
 
-- [ ] 2.1 Full suite passes: `scripts/test.sh`
-- [ ] 2.2 The new tests pass: `scripts/test.sh tests/test_collection_sync.py tests/test_writes.py tests/test_audio.py`
+- [x] 2.1 Full suite passes: `scripts/test.sh`
+- [x] 2.2 The new tests pass: `scripts/test.sh tests/test_collection_sync.py tests/test_writes.py tests/test_audio.py`
 
 #### Manual
 

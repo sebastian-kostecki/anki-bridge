@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,8 +21,10 @@ from anki_bridge.collection import (
     DOWNLOADED,
     MEDIA_NOT_INITIALISED,
     MEDIA_SYNCED,
+    MEDIA_TIMEOUT,
     UP_TO_DATE,
     WorkingCopy,
+    media_guard_ok,
 )
 from anki_bridge.errors import Busy, FullSyncRequired, SyncFailed
 
@@ -231,6 +236,30 @@ def test_a_failed_media_sync_is_reported_not_raised(
         stoppable_sync_server.stop()
 
     assert session.media.startswith("failed: ")
+
+
+def test_a_media_sync_that_runs_out_of_time_is_reported_not_raised(
+    tmp_path, sync_server, desktop, monkeypatch
+):
+    working = initialised_copy(tmp_path / "copy", sync_server)
+    monkeypatch.setattr(collection_module, "MEDIA_SYNC_TIMEOUT", 0)
+
+    session = working.session(media=True)
+    with session as col:
+        col.media.write_data("new.mp3", b"ID3new")
+        # A sync that never finishes, however fast the server is.
+        monkeypatch.setattr(
+            col, "media_sync_status", lambda: SimpleNamespace(active=True)
+        )
+
+    assert session.media == MEDIA_TIMEOUT
+
+
+def test_a_media_database_that_cannot_be_read_is_refused(tmp_path):
+    (tmp_path / "collection.media").mkdir()
+    (tmp_path / "collection.media.db2").write_bytes(b"not an SQLite database\n" * 100)
+
+    assert media_guard_ok(tmp_path) is False
 
 
 def test_a_read_session_does_not_sync_back(tmp_path, stoppable_sync_server, desktop):
@@ -511,3 +540,48 @@ def test_unreachable_server(tmp_path):
 
 def test_health_of_a_running_server(tmp_path, sync_server):
     assert copy_of(tmp_path / "copy", sync_server).server_is_up() is True
+
+
+# The one-off command, run as its own process.
+
+
+def run_media_sync(directory: Path, env: dict) -> subprocess.CompletedProcess:
+    """python -m anki_bridge.media_sync with these settings and no others: a
+    new working directory, so no config.yaml, and nothing of this environment."""
+    directory.mkdir()
+    package_root = Path(collection_module.__file__).parents[1]
+    return subprocess.run(
+        [sys.executable, "-m", "anki_bridge.media_sync"],
+        cwd=directory,
+        env=env | {"PYTHONPATH": str(package_root)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_the_media_sync_command_downloads_and_prints_counts(
+    tmp_path, sync_server, desktop
+):
+    env = {
+        "SYNC_URL": sync_server,
+        "ANKI_SYNC_USER": SYNC_USER,
+        "ANKI_SYNC_PASSWORD": SYNC_PASSWORD,
+        "MCP_DATA_DIR": str(tmp_path / "copy"),
+    }
+
+    result = run_media_sync(tmp_path / "cwd", env)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "media synced: 1 files in the media folder (0 before)\n"
+    assert (tmp_path / "copy" / ".media_initialised").is_file()
+    assert SYNC_PASSWORD not in result.stdout + result.stderr
+
+
+def test_the_media_sync_command_names_a_missing_setting(tmp_path):
+    env = {"ANKI_SYNC_USER": SYNC_USER, "MCP_DATA_DIR": str(tmp_path / "copy")}
+
+    result = run_media_sync(tmp_path / "cwd", env)
+
+    assert result.returncode != 0
+    assert "ANKI_SYNC_PASSWORD" in result.stderr
