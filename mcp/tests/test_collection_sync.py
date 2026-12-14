@@ -584,4 +584,4 @@ def test_the_media_sync_command_names_a_missing_setting(tmp_path):
     result = run_media_sync(tmp_path / "cwd", env)
 
     assert result.returncode != 0
-    assert "ANKI_SYNC_PASSWORD" in result.stderr
+    assert "ERROR: set ANKI_SYNC_PASSWORD" in result.stderr

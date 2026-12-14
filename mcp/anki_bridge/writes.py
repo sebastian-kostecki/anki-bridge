@@ -36,10 +36,11 @@ from .cards import (
     parent_deck_id,
     read_note,
     scope_cards,
+    scope_notes,
 )
 from .config import Settings
 from .errors import NotFound, ValidationFailed
-from .similar import Pool, scope_notes
+from .similar import Pool
 
 MAX_CARDS = 50
 # What Anki removes from a field when it saves a note.

@@ -306,7 +306,7 @@ Local timings, one `add_cards` call of 50 cards without audio, synthetic collect
 | 3,000 | 16.24 s | 2.19 s |
 | 8,000 | 42.52 s | 5.61 s |
 
-Medians of three runs. The `find_similar` tool on the same collections got slower, 0.27 s to 0.44 s at 3,000 notes and 0.70 s to 1.15 s at 8,000 (medians of seven runs): a pool entry holds the stripped front and back, so HTML is now stripped for every note in scope, not only for the matches.
+Medians of three runs. The first version of the pool made the `find_similar` tool slower (0.27 s to 0.44 s at 3,000 notes, 0.70 s to 1.15 s at 8,000) because it stripped HTML for every note in scope. After the review (F1) a pool entry keeps the raw front and back, and HTML is stripped only for the matches returned. `find_similar` is then as fast as on `main`: 0.33 s on `main` and 0.32 s after the fix at 3,000 notes, 0.88 s for both at 8,000 (medians of seven runs, synthetic collections).
 
 ## Deliberate-break checks
 
@@ -315,11 +315,11 @@ Filled in during phases 1 and 2. Each break is reverted right after the run.
 | Behaviour | Break | Failing test | Result |
 |-----------|-------|--------------|--------|
 | In-batch duplicates (F6) | accepted note not added to the comparison pool | `test_a_card_is_compared_with_earlier_ones_of_the_call`, equivalence test | Red: the "similar sentence" case and the equivalence test; restored |
-| `timeout` media outcome | `MEDIA_SYNCED` returned instead of `MEDIA_TIMEOUT` | timeout test || Red: the timeout test; restored |
-| Unreadable media database | `media_guard_ok` returns True on a read error | unreadable database test || Red: the unreadable database test; restored |
-| Filtered-deck refusal | `is_filtered` check removed | filtered deck test || Red: the filtered deck test; restored |
-| Name from `write_data` | `_write` result not kept | returned name test || Red: the returned name test; restored |
-| `media_sync` command | `main()` not called under `__main__` | media_sync command test || Red: both command tests (success and missing setting); restored |
+| `timeout` media outcome | `MEDIA_SYNCED` returned instead of `MEDIA_TIMEOUT` | timeout test | Red: the timeout test; restored |
+| Unreadable media database | `media_guard_ok` returns True on a read error | unreadable database test | Red: the unreadable database test; restored |
+| Filtered-deck refusal | `is_filtered` check removed | filtered deck test | Red: the filtered deck test; restored |
+| Name from `write_data` | `_write` result not kept | returned name test | Red: the returned name test; restored |
+| `media_sync` command | `main()` not called under `__main__` | media_sync command test | Red: both command tests (success and missing setting); restored |
 
 ## Migration Notes
 
@@ -347,8 +347,8 @@ None. No config, schema or volume change, and callers see the same results.
 
 #### Manual
 
-- [ ] 1.4 Deliberate break: with accepted notes not added to the comparison pool, the "similar sentence" case of `test_a_card_is_compared_with_earlier_ones_of_the_call` and the equivalence test fail. Restored afterwards, recorded in "Deliberate-break checks"
-- [ ] 1.5 Local timings at 3,000 and 8,000 synthetic notes, before and after, written into "Performance Considerations"
+- [x] 1.4 Deliberate break: with accepted notes not added to the comparison pool, the "similar sentence" case of `test_a_card_is_compared_with_earlier_ones_of_the_call` and the equivalence test fail. Restored afterwards, recorded in "Deliberate-break checks"
+- [x] 1.5 Local timings at 3,000 and 8,000 synthetic notes, before and after, written into "Performance Considerations"
 
 ### Phase 2: Contract tests (F10)
 
@@ -359,7 +359,7 @@ None. No config, schema or volume change, and callers see the same results.
 
 #### Manual
 
-- [ ] 2.3 Each of the five deliberate breaks makes its test fail and is restored; results recorded in "Deliberate-break checks", and `git diff` of `mcp/anki_bridge/` is empty for this phase
+- [x] 2.3 Each of the five deliberate breaks makes its test fail and is restored; results recorded in "Deliberate-break checks", and `git diff` of `mcp/anki_bridge/` is empty for this phase
 
 ### Phase 3: Release and close
 

@@ -6,7 +6,6 @@ New and suspended cards count too: they can still be duplicates.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from dataclasses import dataclass
 
 # anki.collection must be imported before other anki modules.
@@ -66,7 +65,7 @@ class _Entry:
     """What one comparison needs of a note."""
 
     note_id: int
-    front: str
+    front: str  # raw field HTML: stripped only for the matches returned
     back: str
     english: list[str]
     native: list[str]
@@ -91,8 +90,8 @@ class Pool:
         self._entries.append(
             _Entry(
                 note_id=note.id,
-                front=cards.html_to_text(front),
-                back=cards.html_to_text(back),
+                front=front,
+                back=back,
                 english=_english(sentence),
                 native=_native(meaning),
             )
@@ -111,28 +110,23 @@ class Pool:
             if wanted_native:
                 score = max(score, _score(wanted_native, entry.native))
             if score >= threshold:
-                matches.append(
-                    {
-                        "id": entry.note_id,
-                        "front": entry.front,
-                        "back": entry.back,
-                        "score": round(score, 1),
-                    }
-                )
-        matches.sort(key=lambda match: (-match["score"], match["id"]))
-        return matches[:MAX_MATCHES]
-
-
-def scope_notes(col: Collection, settings: Settings) -> Iterator[Note]:
-    """Every note under the parent deck, in note-id order."""
-    for note_id in sorted({note_id for _, note_id in cards.scope_cards(col, settings)}):
-        yield col.get_note(note_id)
+                matches.append((round(score, 1), entry))
+        matches.sort(key=lambda match: (-match[0], match[1].note_id))
+        return [
+            {
+                "id": entry.note_id,
+                "front": cards.html_to_text(entry.front),
+                "back": cards.html_to_text(entry.back),
+                "score": score,
+            }
+            for score, entry in matches[:MAX_MATCHES]
+        ]
 
 
 def build_pool(col: Collection, settings: Settings) -> Pool:
     """A pool of every note under the parent deck."""
     pool = Pool(settings)
-    for note in scope_notes(col, settings):
+    for note in cards.scope_notes(col, settings):
         pool.add(note)
     return pool
 

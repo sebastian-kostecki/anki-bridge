@@ -1,7 +1,7 @@
 ---
 change_id: m5-followups-f6-f10
 title: M5 follow-ups F6, F10 (add_cards duplicate pool once per call, missing tests)
-status: implemented
+status: impl_reviewed
 created: 2026-12-14
 updated: 2026-12-14
 archived_at: null
