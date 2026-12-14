@@ -122,6 +122,42 @@ def _one_line(text: str) -> str:
     return " ".join(_lines(text))
 
 
+# The attribute that names a media file, per tag.
+_MEDIA_ATTRIBUTES = {
+    "audio": "src",
+    "img": "src",
+    "object": "data",
+    "source": "src",
+    "video": "src",
+}
+_SOUND = re.compile(r"(?i)\[sound:([^\]]+)\]")
+_REMOTE = re.compile(r"(?i)(https?|ftp)://")
+
+
+class _MediaReferences(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.names: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        wanted = _MEDIA_ATTRIBUTES.get(tag)
+        self.names += [value for key, value in attrs if key == wanted and value]
+
+
+def media_references(value: str) -> list[str]:
+    """The media files a raw field value refers to, remote addresses left out.
+
+    Not col.media.files_in_str: it misses video, a line break before src and
+    ">" in an earlier attribute, and it names the images generated for LaTeX,
+    which are not in the field.
+    """
+    parser = _MediaReferences()
+    parser.feed(value)
+    parser.close()
+    names = _SOUND.findall(value) + parser.names
+    return [name for name in names if not _REMOTE.match(name)]
+
+
 def _plain_line(html: str) -> str:
     return _one_line("".join(_extract(html).parts))
 

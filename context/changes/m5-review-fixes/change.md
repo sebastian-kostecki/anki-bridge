@@ -1,7 +1,7 @@
 ---
 change_id: m5-review-fixes
 title: M5 review fixes F5, F7, F8, F9 (record_audio safety, selection, cloze escaping)
-status: implementing
+status: impl_reviewed
 created: 2026-12-14
 updated: 2026-12-14
 archived_at: null

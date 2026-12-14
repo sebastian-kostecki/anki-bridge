@@ -583,6 +583,44 @@ def test_update_note_leaves_the_audio_file_field_alone(col, words, settings):
     assert col.get_note(note_id)["Nagranie"] == "[sound:el_0123.mp3]"
 
 
+@pytest.mark.parametrize(
+    ("markup", "name"),
+    [
+        pytest.param('<video src="v.mp4"></video>', "v.mp4", id="video"),
+        pytest.param('<img\nsrc="n.png">', "n.png", id="line break before src"),
+        pytest.param('<img alt="a>b" src="q.png">', "q.png", id="bracket in alt"),
+        pytest.param('<audio><source src="s.mp3"></audio>', "s.mp3", id="source"),
+        pytest.param('<object data="o.svg"></object>', "o.svg", id="object"),
+        pytest.param("<img src=u.png>", "u.png", id="unquoted"),
+    ],
+)
+def test_an_update_keeps_every_form_of_media_reference(
+    col, words, settings, markup, name
+):
+    note_id = words.add("house", back=f"house {markup}")
+
+    with pytest.raises(ValidationFailed, match=f"back would lose {name}"):
+        update_note(col, settings, note_id, {"back": "house"})
+
+    update_note(col, settings, note_id, {"back": f"home {markup}"})
+    assert col.get_note(note_id)["Back"] == f"home {markup}"
+
+
+def test_an_update_may_change_a_latex_formula(col, words, settings):
+    note_id = words.add("house", back="[latex]x^2[/latex] [$]y[/$]")
+
+    update_note(col, settings, note_id, {"back": "[latex]x^3[/latex]"})
+
+    assert col.get_note(note_id)["Back"] == "[latex]x^3[/latex]"
+
+
+def test_a_plain_cloze_keeps_its_gaps(col, words, settings):
+    note_id = only_added(col, settings, CLOZE)
+
+    note = col.get_note(note_id)
+    assert cloze_gaps(col, note.note_type(), "Tekst", note["Tekst"]) == ({1}, {1})
+
+
 MEDIA_FRONT = 'dom <img src="b.png">'
 MEDIA_BACK = "<b>house</b> [sound:a.mp3]"
 

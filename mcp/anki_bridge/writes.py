@@ -30,6 +30,7 @@ from .cards import (
     cloze_gaps,
     get_notes,
     load_notes,
+    media_references,
     new_note,
     normalize_phrase,
     parent_deck_id,
@@ -178,12 +179,10 @@ def _check_gaps(
         raise ValidationFailed(f"the cloze text lacks {gaps} with something in it")
 
 
-def _check_media(
-    col: Collection, note: Note, key: str, before: str, after: str
-) -> None:
+def _check_media(key: str, before: str, after: str) -> None:
     """Refuse a new value without a media file that the old one referred to."""
-    kept = set(col.media.files_in_str(note.mid, after))
-    for name in col.media.files_in_str(note.mid, before):
+    kept = set(media_references(after))
+    for name in media_references(before):
         if name not in kept:
             raise ValidationFailed(
                 f"{key} would lose {name}: keep the reference, or remove it in Anki"
@@ -239,7 +238,7 @@ def update_note(
             _check_gaps(col, note_type, field, before[field], note[field])
         for key in given:
             if key in changed:
-                _check_media(col, note, key, before[names[key]], note[names[key]])
+                _check_media(key, before[names[key]], note[names[key]])
         col.update_note(note)
 
     outdated = "audio" in changed or ("audio" not in given and bool(changed))
@@ -295,9 +294,10 @@ def _unrecorded(
 ) -> list[int]:
     """Notes of the two note types under the parent deck that can be recorded.
 
-    They have no recording and have audio text. Oldest first, but notes known to
-    fail (audio text over the cap, or id in rejected) after all the others, so
-    that they do not use up the limit of every call.
+    They have no recording and have audio text. Oldest first, in three groups:
+    those not known to fail, then those in rejected, then those with a text over
+    the cap. The last cost no request and must not keep a rejected note, which
+    may have been fixed, from being tried again.
     """
     note_ids = {note_id for _, note_id in scope_cards(col, settings)}
     # Intersected here, so that no query can widen the selection.
@@ -309,7 +309,7 @@ def _unrecorded(
 
     types = (settings.note_type, settings.cloze_note_type)
     field = settings.field_audio_file
-    order = []  # (known to fail, note id)
+    order = []  # (group, note id)
     for note in map(col.get_note, note_ids):
         if (
             note.note_type()["name"] in types
@@ -317,8 +317,9 @@ def _unrecorded(
             and not note[field].strip()
             and (text := audio.audio_text(note, settings))
         ):
-            fails = len(text) > audio.MAX_AUDIO_TEXT or note.id in rejected
-            order.append((fails, note.id))
+            too_long = len(text) > audio.MAX_AUDIO_TEXT
+            group = 2 if too_long else int(note.id in rejected)
+            order.append((group, note.id))
     return [note_id for _, note_id in sorted(order)]
 
 

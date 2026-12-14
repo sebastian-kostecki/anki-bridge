@@ -553,6 +553,18 @@ def test_an_over_length_note_goes_behind_the_others(col, deck, settings):
     assert tts.texts == ["One.", "Two."]
 
 
+def test_rejected_notes_go_before_over_length_ones(col, deck, settings):
+    long = [spoken(deck, "b" * 501), spoken(deck, "c" * 501)]
+    bad = [spoken(deck, "Bad."), spoken(deck, "Worse.")]
+    rejected = set(bad)
+    tts = FakeTTS()
+
+    result = record_audio(col, limited(settings, 3), tts, rejected=rejected)
+
+    assert result["recorded"] == bad
+    assert [f["id"] for f in result["failed"]] == long[:1]
+
+
 @pytest.mark.parametrize("status", [400, 422])
 def test_a_rejected_note_is_taken_after_the_others(col, deck, settings, status):
     bad = spoken(deck, "Bad.")

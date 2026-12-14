@@ -334,22 +334,24 @@ def create_server(
 
         By default it takes the notes under the parent deck, basic and cloze,
         that have no recording yet and have audio text; notes without audio text
-        are not selected. Notes that failed before are taken last: those with a
-        too long audio text, and those whose input the service rejected since
-        the server started. query (Anki search syntax) narrows that selection
+        are not selected. Notes known to fail are taken last: first those whose
+        input the service rejected since the server started, then those with a
+        too long audio text. query (Anki search syntax) narrows that selection
         and cannot widen it. note_ids (up to 100) picks notes instead, and
         records them again even when they have a recording; pass note_ids or
         query, not both. One call records a limited number of notes.
 
         Only a recording made by this tool is replaced: a note whose audio file
-        field holds anything else is left alone and is in failed. A note whose
+        field holds anything else is left alone and is in failed (in skipped if
+        it has no audio text either). A note whose
         audio text is over 500 characters is in failed too, without a request.
 
         Returns {recorded, skipped, failed: [{id, reason}], remaining, media}:
         skipped happens only with note_ids and holds the notes without audio
         text. remaining counts the selected notes beyond this call, so it
         reaches 0 when everything that can be recorded is, unless more notes
-        are known to fail than one call takes. media is "synced" when the files
+        are known to fail than one call takes. If a call records nothing, do not
+        keep calling until remaining is 0: report the failures. media is "synced" when the files
         reached the sync server. A note whose audio text changed, or that was
         deleted, on another device during the recording is in failed and is left
         as that device had it.

@@ -411,12 +411,12 @@ None. No config, schema or volume change. Callers that relied on `skipped` listi
 
 #### Automated
 
-- [x] 3.1 Full suite passes: `scripts/test.sh`
-- [x] 3.2 Card and writer tests pass: `scripts/test.sh tests/test_cards.py tests/test_writes.py`
+- [x] 3.1 Full suite passes: `scripts/test.sh` — 12f3288
+- [x] 3.2 Card and writer tests pass: `scripts/test.sh tests/test_cards.py tests/test_writes.py` — 12f3288
 
 #### Manual
 
-- [x] 3.3 The bridge plan's `update_note` row and the tool docstring both state the media-reference rule
+- [x] 3.3 The bridge plan's `update_note` row and the tool docstring both state the media-reference rule — 12f3288
 
 ### Phase 4: Release and checks
 
