@@ -4,6 +4,7 @@
 # for the copy (it holds exclusive locks, also when idle) and started again on
 # exit when it was running. The target must exist; it is never deleted or
 # recreated. The layout mirrors the server's, so a restore is a copy back.
+# Folders whose name starts with "." are reserved for restores and not dumped.
 # Usage: scripts/dump-collection.sh <target-dir>
 set -eu
 
@@ -27,6 +28,7 @@ restart_sync_on_exit() {
     fi
 }
 trap restart_sync_on_exit EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -110,7 +112,7 @@ def dump_user(folder, scratch):
 
 
 def main():
-    folders = sorted(p for p in SRC.iterdir() if p.is_dir())
+    folders = sorted(p for p in SRC.iterdir() if p.is_dir() and not p.name.startswith("."))
     if not folders:
         print("no user folder under the sync volume", file=sys.stderr)
         sys.exit(1)
