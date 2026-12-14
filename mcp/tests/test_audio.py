@@ -155,9 +155,11 @@ def test_a_note_without_audio_text_is_skipped(col, deck, settings):
     markup_only = spoken(deck, "<br>")
     tts = FakeTTS()
 
-    result = record_audio(col, settings, tts)
+    default = record_audio(col, settings, tts)
+    given = record_audio(col, settings, tts, note_ids=[empty, markup_only])
 
-    assert result == NOTHING_DONE | {"skipped": [empty, markup_only], "remaining": 0}
+    assert default == NOTHING_DONE | {"remaining": 0}
+    assert given == NOTHING_DONE | {"skipped": [empty, markup_only], "remaining": 0}
     assert tts.texts == []
 
 
@@ -185,8 +187,23 @@ def test_notes_without_text_do_not_use_up_the_limit(col, deck, settings):
 
     result = record_audio(col, limited(settings, 2), FakeTTS())
 
-    assert result == NOTHING_DONE | {"recorded": ids, "remaining": 1}
+    assert result == NOTHING_DONE | {"recorded": ids, "remaining": 0}
     assert recording(col, empty) == ""
+
+
+def test_repeated_calls_finish_when_notes_without_text_exist(col, deck, settings):
+    spoken(deck, "")
+    ids = [spoken(deck, f"Sentence {n}.") for n in range(3)]
+    spoken(deck, "<br>")
+    tts = FakeTTS()
+
+    results = [record_audio(col, limited(settings, 2), tts) for _ in range(3)]
+
+    assert [(r["recorded"], r["skipped"], r["remaining"]) for r in results] == [
+        (ids[:2], [], 1),
+        (ids[2:], [], 0),
+        ([], [], 0),
+    ]
 
 
 def test_the_limit_applies_to_given_note_ids(col, deck, settings):
@@ -230,7 +247,7 @@ def test_a_dry_run_counts_and_changes_nothing(col, deck, settings):
 
     result = record_audio(col, settings, tts, dry_run=True)
 
-    assert result == NOTHING_DONE | {"remaining": 4, "characters": len(again)}
+    assert result == NOTHING_DONE | {"remaining": 3, "characters": len(again)}
     assert tts.texts == []
     assert [dict(col.get_note(i).items()) for i in ids] == fields
     assert col.db.scalar("select mod from col") == modified
@@ -523,6 +540,60 @@ def test_a_text_over_500_characters_is_not_sent(col, deck, settings):
     assert recording(col, refused) == ""
 
 
+def test_an_over_length_note_goes_behind_the_others(col, deck, settings):
+    too_long = spoken(deck, "b" * 501)
+    ids = [spoken(deck, "One."), spoken(deck, "Two.")]
+    tts = FakeTTS()
+
+    first = record_audio(col, limited(settings, 2), tts)
+    second = record_audio(col, limited(settings, 2), tts)
+
+    assert (first["recorded"], first["failed"], first["remaining"]) == (ids, [], 1)
+    assert [f["id"] for f in second["failed"]] == [too_long]
+    assert tts.texts == ["One.", "Two."]
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_a_rejected_note_is_taken_after_the_others(col, deck, settings, status):
+    bad = spoken(deck, "Bad.")
+    good = spoken(deck, "Good.")
+    one = limited(settings, 1)
+    rejected: set[int] = set()
+
+    record_audio(col, one, FakeTTS({"Bad.": status}), rejected=rejected)
+    assert rejected == {bad}
+
+    result = record_audio(col, one, FakeTTS(), rejected=rejected)
+    assert (result["recorded"], result["remaining"]) == ([good], 1)
+    assert rejected == {bad}
+
+    record_audio(col, one, FakeTTS(), note_ids=[bad], rejected=rejected)
+    assert rejected == set()
+
+
+@pytest.mark.parametrize("status", [401, 402, 404, 429, 500])
+def test_a_failure_not_about_the_input_marks_no_note(col, deck, settings, status):
+    ids = [spoken(deck, f"Sentence {n}.") for n in range(3)]
+    rejected = {ids[2]}
+    tts = FakeTTS({"Sentence 0.": status})
+
+    record_audio(col, settings, tts, note_ids=ids[:2], rejected=rejected)
+
+    assert rejected == {ids[2]}
+
+
+def test_add_cards_marks_a_rejected_note(col, deck, settings):
+    col.decks.id(WORDS)
+    rejected: set[int] = set()
+    tts = FakeTTS({CARD_TEXTS[0]: 400})
+
+    result = add_cards(
+        col, settings, WORDS, CARDS, tts=tts, record_audio=True, rejected=rejected
+    )
+
+    assert rejected == {result["added"][0]}
+
+
 def test_a_partly_written_file_is_removed(col, deck, settings, monkeypatch):
     note_id = spoken(deck, SENTENCE)
     tts = FakeTTS()
@@ -715,9 +786,11 @@ def test_no_answer_from_the_api_stops_the_batch(
     url = "http://127.0.0.1:1" if stall is None else stub.url
     ids = [spoken(deck, f"Sentence {n}.") for n in range(4)]
     tts = FirstThen(client(url))
+    rejected: set[int] = set()
 
-    result = record_audio(col, settings, tts)
+    result = record_audio(col, settings, tts, rejected=rejected)
 
+    assert rejected == set()
     reason = f"cannot reach ElevenLabs ({error})"
     assert result["recorded"] == ids[:1]
     assert result["failed"] == [{"id": i, "reason": reason} for i in ids[1:]]
@@ -731,11 +804,14 @@ def test_an_empty_answer_leaves_the_others(col, deck, settings, stub):
     stub.body = b""
     ids = [spoken(deck, f"Sentence {n}.") for n in range(3)]
 
-    result = record_audio(col, settings, client(stub.url))
+    rejected: set[int] = set()
+
+    result = record_audio(col, settings, client(stub.url), rejected=rejected)
 
     reason = "ElevenLabs returned no audio"
     assert result["failed"] == [{"id": i, "reason": reason} for i in ids]
     assert len(stub.requests) == 3
+    assert rejected == set(ids)
 
 
 def test_a_key_that_cannot_be_sent_is_not_quoted(stub):

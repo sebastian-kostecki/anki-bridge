@@ -19,7 +19,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, MutableSet, Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -44,6 +44,8 @@ NOT_CONFIGURED = (
 # A bad key, no credits or an unknown voice: every further request would fail the
 # same way.
 _FATAL_STATUSES = (401, 402, 404)
+# The text itself was refused: the same request would fail again.
+_INPUT_STATUSES = (400, 422)
 # Longest plain text of one recording: what add_cards takes for one field.
 MAX_AUDIO_TEXT = MAX_TEXT
 # All the audio file field may hold for a recording to replace it: nothing, or
@@ -71,14 +73,20 @@ class TextToSpeechError(Exception):
     """No audio for one text. The message is safe to show to the caller.
 
     unreachable: the connection failed or timed out, so no answer was received.
+    empty: the request succeeded, but the answer held no audio.
     """
 
     def __init__(
-        self, reason: str, status: int | None = None, unreachable: bool = False
+        self,
+        reason: str,
+        status: int | None = None,
+        unreachable: bool = False,
+        empty: bool = False,
     ) -> None:
         super().__init__(reason)
         self.status = status
         self.unreachable = unreachable
+        self.empty = empty
 
 
 class TextToSpeech(Protocol):
@@ -144,7 +152,7 @@ class ElevenLabs:
         if failure is not None:
             raise failure
         if not data:
-            raise TextToSpeechError("ElevenLabs returned no audio")
+            raise TextToSpeechError("ElevenLabs returned no audio", empty=True)
         return data
 
 
@@ -276,6 +284,7 @@ def record(
     tts: TextToSpeech,
     note_ids: Sequence[int],
     sync: Callable[[], object] | None = None,
+    rejected: MutableSet[int] | None = None,
 ) -> dict:
     """Record the audio text of every given note into its audio file field.
 
@@ -294,6 +303,10 @@ def record(
     note is read again: its audio file field is set only if its audio text is
     still the recorded one. A note whose text changed, or that was deleted, is in
     failed; the file stays in the media folder.
+
+    rejected, when given, is kept up to date: a note whose own request was
+    refused for its input (HTTP 400 or 422, or an empty answer) is added, and a
+    recorded note is removed. Other failures leave it as it is.
 
     Writes media files: call it in a session(media=True), with the working
     copy's resync as sync.
@@ -329,6 +342,10 @@ def record(
         except TextToSpeechError as error:
             logger.warning("no audio: %s", error)
             failed.append({"id": note.id, "reason": str(error)})
+            if rejected is not None and (
+                error.empty or error.status in _INPUT_STATUSES
+            ):
+                rejected.add(note.id)
             if error.unreachable or error.status in _FATAL_STATUSES:
                 stopped = str(error)
             continue
@@ -348,4 +365,6 @@ def record(
             failed.append({"id": note_id, "reason": reason})
         else:
             recorded.append(note_id)
+            if rejected is not None:
+                rejected.discard(note_id)
     return {"recorded": recorded, "skipped": skipped, "failed": failed}

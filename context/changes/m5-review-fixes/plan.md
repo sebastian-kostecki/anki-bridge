@@ -389,23 +389,23 @@ None. No config, schema or volume change. Callers that relied on `skipped` listi
 
 #### Automated
 
-- [x] 1.1 Full suite passes: `scripts/test.sh`
-- [x] 1.2 Audio, writer and server tests pass: `scripts/test.sh tests/test_audio.py tests/test_writes.py tests/test_server.py`
+- [x] 1.1 Full suite passes: `scripts/test.sh` — 968ca3e
+- [x] 1.2 Audio, writer and server tests pass: `scripts/test.sh tests/test_audio.py tests/test_writes.py tests/test_server.py` — 968ca3e
 
 #### Manual
 
-- [x] 1.3 The diff to `context/2026-12-04-anki-bridge-plan.md` states the 500 cap and the `el_`-only replacement in "Audio and media" and in the `record_audio` and `add_cards` rows, with no deployment details
+- [x] 1.3 The diff to `context/2026-12-04-anki-bridge-plan.md` states the 500 cap and the `el_`-only replacement in "Audio and media" and in the `record_audio` and `add_cards` rows, with no deployment details — 968ca3e
 
 ### Phase 2: Default selection (F7)
 
 #### Automated
 
-- [ ] 2.1 Full suite passes: `scripts/test.sh`
-- [ ] 2.2 Audio tests pass: `scripts/test.sh tests/test_audio.py`
+- [x] 2.1 Full suite passes: `scripts/test.sh`
+- [x] 2.2 Audio tests pass: `scripts/test.sh tests/test_audio.py`
 
 #### Manual
 
-- [ ] 2.3 The `record_audio` docstring and the bridge plan's `record_audio` row say the same about default selection, `skipped` and `remaining`
+- [x] 2.3 The `record_audio` docstring and the bridge plan's `record_audio` row say the same about default selection, `skipped` and `remaining`
 
 ### Phase 3: Writer guards (F8, F5 update_note)
 
