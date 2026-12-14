@@ -12,6 +12,15 @@
       mp3 is under <dir>/<user>/media/, and media.db has a row for it. A dump
       that skipped the WAL fails the note count or the media.db check.
 
+  smoke_client.py add-note <url> <user> <password>
+      Downloads the collection into a new client, adds a fourth note and sends
+      it with a normal sync, which moves the server past an earlier dump.
+
+  smoke_client.py download-check <url> <user> <password> <expected-notes>
+      Downloads into an empty collection, as a new device would, and checks
+      that the first sync asked for a full download, the note count and the
+      bytes of the mp3.
+
 Synthetic data only. The password is never printed.
 """
 
@@ -23,10 +32,13 @@ import sqlite3
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 # anki.collection must be imported before other anki modules.
 from anki.collection import Collection
+from anki.sync_pb2 import SyncCollectionResponse as SyncOutput
 
 MEDIA_NAME = "smoke.mp3"
 # Synthetic: an ID3v2 tag and one silent MPEG-1 Layer III frame. Sync never
@@ -42,6 +54,36 @@ NOTES = (
 
 def fail(message: str) -> None:
     sys.exit(f"smoke check failed: {message}")
+
+
+def wait_for_media(col: Collection) -> None:
+    while col.media_sync_status().active:
+        time.sleep(0.05)
+
+
+@contextmanager
+def downloaded(url: str, user: str, password: str) -> Iterator[tuple]:
+    """A new client in a temporary directory, synced down from the server.
+
+    Yields the open collection, the sync auth and the `required` value of the
+    first sync.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        col = Collection(str(Path(directory) / "collection.anki2"))
+        try:
+            auth = col.sync_login(user, password, url)
+            out = col.sync_collection(auth, sync_media=False)
+            if out.required in (out.FULL_SYNC, out.FULL_DOWNLOAD):
+                col.close_for_full_sync()
+                col.full_upload_or_download(
+                    auth=auth, server_usn=out.server_media_usn, upload=False
+                )
+                col.reopen(after_full_sync=True)
+            col.sync_media(auth)
+            wait_for_media(col)
+            yield col, auth, out.required
+        finally:
+            col.close()
 
 
 def upload(url: str, user: str, password: str) -> None:
@@ -65,11 +107,35 @@ def upload(url: str, user: str, password: str) -> None:
                 )
                 col.reopen(after_full_sync=True)
             col.sync_media(auth)
-            while col.media_sync_status().active:
-                time.sleep(0.05)
+            wait_for_media(col)
         finally:
             col.close()
     print(f"uploaded {len(NOTES)} notes and {len(MEDIA_BYTES)} bytes of media")
+
+
+def add_note(url: str, user: str, password: str) -> None:
+    with downloaded(url, user, password) as (col, auth, _):
+        note = col.new_note(col.models.by_name("Basic"))
+        note["Front"], note["Back"] = "delta", "fourth"
+        col.add_note(note, col.decks.id(DECK))
+        out = col.sync_collection(auth, sync_media=False)
+        if out.required != out.NO_CHANGES:
+            fail("the added note could not be sent with a normal sync")
+    print("added one note with a normal sync")
+
+
+def download_check(url: str, user: str, password: str, expected: int) -> None:
+    with downloaded(url, user, password) as (col, _, required):
+        if required != SyncOutput.FULL_DOWNLOAD:
+            fail(f"a new client was not asked for a full download (required={required})")
+        notes = col.note_count()
+        if notes != expected:
+            fail(f"expected {expected} notes after the download, found {notes}")
+        media = Path(col.media.dir()) / MEDIA_NAME
+        if not media.is_file() or media.read_bytes() != MEDIA_BYTES:
+            fail("the media file was not downloaded intact")
+
+    print(f"download ok: full download, {notes} notes, media file intact")
 
 
 def check_dump(directory: str, user: str, expected: int) -> None:
@@ -119,6 +185,17 @@ def main() -> None:
     up.add_argument("user")
     up.add_argument("password")
 
+    add = commands.add_parser("add-note")
+    add.add_argument("url")
+    add.add_argument("user")
+    add.add_argument("password")
+
+    down = commands.add_parser("download-check")
+    down.add_argument("url")
+    down.add_argument("user")
+    down.add_argument("password")
+    down.add_argument("expected_notes", type=int)
+
     check = commands.add_parser("check-dump")
     check.add_argument("directory")
     check.add_argument("user")
@@ -127,6 +204,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "upload":
         upload(args.url, args.user, args.password)
+    elif args.command == "add-note":
+        add_note(args.url, args.user, args.password)
+    elif args.command == "download-check":
+        download_check(args.url, args.user, args.password, args.expected_notes)
     else:
         check_dump(args.directory, args.user, args.expected_notes)
 
