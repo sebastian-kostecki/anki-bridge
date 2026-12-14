@@ -37,6 +37,7 @@ _WRITE = {
 _OVERWRITE = _WRITE | {"destructiveHint": True}
 # Also calls the text-to-speech API.
 _ONLINE_WRITE = _WRITE | {"openWorldHint": True}
+_ONLINE_OVERWRITE = _OVERWRITE | {"openWorldHint": True}
 # None is a value of tts: audio is not configured.
 _FROM_SETTINGS = object()
 
@@ -60,6 +61,9 @@ def create_server(
     # auth is required on purpose: there is no way to run this without it.
     if tts is _FROM_SETTINGS:
         tts = from_settings(settings)
+    # Notes whose input the service rejected, for the life of the process. Used
+    # only under the working copy lock.
+    rejected: set[int] = set()
     mcp = FastMCP(
         "anki-bridge",
         auth=auth,
@@ -217,7 +221,8 @@ def create_server(
         Both shapes take audio (optional): the text of the audio field, when it
         should not be the default (en; word card: en and example; cloze: the
         sentence without the gap markers). tags is a non-empty list of tags
-        without spaces. Each text takes at most 500 characters.
+        without spaces. Each text takes at most 500 characters, and so does the
+        audio text, also when it is the default.
 
         record_audio (default true) records the audio text of the new notes
         with a text-to-speech service that is paid per character. When audio is
@@ -251,6 +256,7 @@ def create_server(
                 tts=tts,
                 record_audio=record_audio,
                 sync=partial(working_copy.resync, col),
+                rejected=rejected,
             ),
             media=record_audio,
         )
@@ -266,6 +272,9 @@ def create_server(
         first and keep the markup around what you change. For a cloze note front
         is the cloze text, which must keep every {{c1::...}}, {{c2::...}} gap it
         has, with something in each, and back is the hint.
+
+        A value that leaves out a sound or image its field refers to is refused
+        and nothing is saved.
 
         When you change the English, pass audio too; for cloze notes audio is
         the sentence en is read from. The note must still read to an English and
@@ -312,7 +321,7 @@ def create_server(
         """
         return in_session(lambda col: writes.remove_tags(col, note_ids, tags))
 
-    @mcp.tool(annotations=_ONLINE_WRITE)
+    @mcp.tool(annotations=_ONLINE_OVERWRITE)
     def record_audio(
         note_ids: list[int] | None = None,
         query: str | None = None,
@@ -324,14 +333,25 @@ def create_server(
         and tell the user the cost.
 
         By default it takes the notes under the parent deck, basic and cloze,
-        that have no recording yet. query (Anki search syntax) narrows that
-        selection and cannot widen it. note_ids (up to 100) picks notes instead,
-        and records them again even when they have a recording; pass note_ids or
+        that have no recording yet and have audio text; notes without audio text
+        are not selected. Notes known to fail are taken last: first those whose
+        input the service rejected since the server started, then those with a
+        too long audio text. query (Anki search syntax) narrows that selection
+        and cannot widen it. note_ids (up to 100) picks notes instead, and
+        records them again even when they have a recording; pass note_ids or
         query, not both. One call records a limited number of notes.
 
+        Only a recording made by this tool is replaced: a note whose audio file
+        field holds anything else is left alone and is in failed (in skipped if
+        it has no audio text either). A note whose
+        audio text is over 500 characters is in failed too, without a request.
+
         Returns {recorded, skipped, failed: [{id, reason}], remaining, media}:
-        skipped notes have no audio text, remaining counts the selected notes
-        beyond the limit of this call, and media is "synced" when the files
+        skipped happens only with note_ids and holds the notes without audio
+        text. remaining counts the selected notes beyond this call, so it
+        reaches 0 when everything that can be recorded is, unless more notes
+        are known to fail than one call takes. If a call records nothing, do not
+        keep calling until remaining is 0: report the failures. media is "synced" when the files
         reached the sync server. A note whose audio text changed, or that was
         deleted, on another device during the recording is in failed and is left
         as that device had it.
@@ -349,6 +369,7 @@ def create_server(
                 query,
                 dry_run,
                 sync=partial(working_copy.resync, col),
+                rejected=rejected,
             ),
             media=not dry_run,
         )

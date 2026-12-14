@@ -60,6 +60,8 @@ WRITE_TOOLS = {
 }
 # The tools that also call the text-to-speech service.
 ONLINE_TOOLS = {"add_cards", "record_audio"}
+# The tools that replace what was in a field.
+OVERWRITING_TOOLS = {"update_note", "record_audio"}
 
 
 def make_server(
@@ -222,7 +224,7 @@ def test_exactly_the_read_and_write_tools_are_exposed(tmp_path):
     for name in WRITE_TOOLS:
         annotations = tools[name].annotations
         assert annotations.read_only_hint is False, name
-        assert annotations.destructive_hint is (name == "update_note"), name
+        assert annotations.destructive_hint is (name in OVERWRITING_TOOLS), name
         assert annotations.open_world_hint is (name in ONLINE_TOOLS), name
     add_cards_input = tools["add_cards"].input_schema["properties"]
     assert add_cards_input["record_audio"]["default"] is True

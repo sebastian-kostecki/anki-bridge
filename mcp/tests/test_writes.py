@@ -6,7 +6,7 @@ import dataclasses
 
 import pytest
 
-from anki_bridge.cards import get_notes, read_note
+from anki_bridge.cards import cloze_gaps, get_notes, read_note
 from anki_bridge.errors import NotFound, ValidationFailed
 from anki_bridge.similar import find_similar
 from anki_bridge.writes import (
@@ -269,6 +269,34 @@ def test_round_trip_keeps_markup_characters(col, words, settings, card, read):
             assert "a&lt;b&gt; &amp; " in value, name
 
 
+@pytest.mark.parametrize(
+    ("text", "stored"),
+    [
+        pytest.param("salt & pepper", "salt &amp; pepper", id="ampersand"),
+        pytest.param("1 < 2", "1 &lt; 2", id="less than"),
+        pytest.param("an <img tag", "an &lt;img tag", id="unclosed img"),
+        pytest.param("a <!-- mark", "a &lt;!-- mark", id="comment"),
+    ],
+)
+def test_cloze_text_is_stored_escaped(col, words, settings, text, stored):
+    card = {
+        "cloze": f"{text} {{{{c1::at::prep}}}} noon",
+        "hint": text,
+        "tags": ["zwrot"],
+    }
+
+    note_id = only_added(col, settings, card)
+
+    note = col.get_note(note_id)
+    assert note["Tekst"] == f"{stored} {{{{c1::at::prep}}}} noon"
+    read = {"en": f"{text} at noon", "pl": text}
+    assert read_note(note, settings) == read
+    # Without the audio text, the sentence comes from the cloze field.
+    note["Audio"] = ""
+    assert read_note(note, settings) == read
+    assert cloze_gaps(col, note.note_type(), "Tekst", note["Tekst"]) == ({1}, {1})
+
+
 def test_round_trip_of_a_given_audio_text(col, words, settings):
     basic = only_added(col, settings, WORD | {"audio": "Look into it."})
     cloze = only_added(
@@ -459,6 +487,24 @@ def test_an_invalid_card_refuses_the_whole_call(col, words, settings, card):
     assert col.note_count() == 0
 
 
+def test_a_word_card_with_a_too_long_audio_text_is_refused(col, words, settings):
+    # "look into. " and the example: 501 characters.
+    long = word(example="x" * 489 + ".")
+
+    with pytest.raises(ValidationFailed, match=r"cards\[1\]: .*example.*audio"):
+        add_cards(col, settings, WORDS, [NOTE, long])
+    assert col.note_count() == 0
+
+    note_id = only_added(col, settings, long | {"audio": "Look into it."})
+    assert col.get_note(note_id)["Audio"] == "Look into it."
+
+
+def test_a_word_card_audio_text_of_500_characters_is_taken(col, words, settings):
+    note_id = only_added(col, settings, word(example="x" * 488 + "."))
+
+    assert len(col.get_note(note_id)["Audio"]) == 500
+
+
 def test_the_number_of_cards_per_call_is_limited(col, words, settings):
     with pytest.raises(ValidationFailed, match="50"):
         add_cards(col, settings, WORDS, [WORD] * 51)
@@ -535,6 +581,98 @@ def test_update_note_leaves_the_audio_file_field_alone(col, words, settings):
     with pytest.raises(ValidationFailed):
         update_note(col, settings, note_id, {"Nagranie": ""})
     assert col.get_note(note_id)["Nagranie"] == "[sound:el_0123.mp3]"
+
+
+@pytest.mark.parametrize(
+    ("markup", "name"),
+    [
+        pytest.param('<video src="v.mp4"></video>', "v.mp4", id="video"),
+        pytest.param('<img\nsrc="n.png">', "n.png", id="line break before src"),
+        pytest.param('<img alt="a>b" src="q.png">', "q.png", id="bracket in alt"),
+        pytest.param('<audio><source src="s.mp3"></audio>', "s.mp3", id="source"),
+        pytest.param('<object data="o.svg"></object>', "o.svg", id="object"),
+        pytest.param("<img src=u.png>", "u.png", id="unquoted"),
+    ],
+)
+def test_an_update_keeps_every_form_of_media_reference(
+    col, words, settings, markup, name
+):
+    note_id = words.add("house", back=f"house {markup}")
+
+    with pytest.raises(ValidationFailed, match=f"back would lose {name}"):
+        update_note(col, settings, note_id, {"back": "house"})
+
+    update_note(col, settings, note_id, {"back": f"home {markup}"})
+    assert col.get_note(note_id)["Back"] == f"home {markup}"
+
+
+def test_an_update_may_change_a_latex_formula(col, words, settings):
+    note_id = words.add("house", back="[latex]x^2[/latex] [$]y[/$]")
+
+    update_note(col, settings, note_id, {"back": "[latex]x^3[/latex]"})
+
+    assert col.get_note(note_id)["Back"] == "[latex]x^3[/latex]"
+
+
+def test_a_plain_cloze_keeps_its_gaps(col, words, settings):
+    note_id = only_added(col, settings, CLOZE)
+
+    note = col.get_note(note_id)
+    assert cloze_gaps(col, note.note_type(), "Tekst", note["Tekst"]) == ({1}, {1})
+
+
+MEDIA_FRONT = 'dom <img src="b.png">'
+MEDIA_BACK = "<b>house</b> [sound:a.mp3]"
+
+
+@pytest.mark.parametrize(
+    ("fields", "lost"),
+    [
+        pytest.param({"back": "<b>house</b>"}, "back would lose a.mp3", id="sound"),
+        pytest.param({"front": "dom"}, "front would lose b.png", id="image"),
+        pytest.param(
+            {"back": "<b>home</b> [sound:c.mp3]"},
+            "back would lose a.mp3",
+            id="replaced",
+        ),
+        pytest.param(
+            {"front": "chata " + MEDIA_FRONT, "back": "<b>home</b>"},
+            "back would lose a.mp3",
+            id="one good field, one bad",
+        ),
+    ],
+)
+def test_an_update_that_drops_a_media_reference_saves_nothing(
+    col, words, settings, fields, lost
+):
+    note_id = words.add("house", front=MEDIA_FRONT, back=MEDIA_BACK)
+    before = dict(col.get_note(note_id).items())
+
+    with pytest.raises(ValidationFailed, match=lost):
+        update_note(col, settings, note_id, fields)
+
+    assert dict(col.get_note(note_id).items()) == before
+
+
+def test_an_update_of_the_audio_text_keeps_its_media_reference(col, words, settings):
+    note_id = words.add("house")
+    update_note(col, settings, note_id, {"audio": "House. [sound:a.mp3]"})
+
+    with pytest.raises(ValidationFailed, match="audio would lose a.mp3"):
+        update_note(col, settings, note_id, {"audio": "House."})
+
+    assert col.get_note(note_id)["Audio"] == "House. [sound:a.mp3]"
+
+
+def test_an_update_may_change_the_text_around_media_and_add_more(col, words, settings):
+    note_id = words.add("house", front=MEDIA_FRONT, back=MEDIA_BACK)
+    front = "<img src='b.png'><br>chata"
+    back = "[sound:a.mp3] <b>home</b> <img src=\"c.png\">"
+
+    update_note(col, settings, note_id, {"front": front, "back": back})
+
+    note = col.get_note(note_id)
+    assert (note["Front"], note["Back"]) == (front, back)
 
 
 def test_update_note_of_a_cloze_note_takes_text_and_hint(col, words, settings):

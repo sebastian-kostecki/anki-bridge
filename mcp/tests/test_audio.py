@@ -155,9 +155,11 @@ def test_a_note_without_audio_text_is_skipped(col, deck, settings):
     markup_only = spoken(deck, "<br>")
     tts = FakeTTS()
 
-    result = record_audio(col, settings, tts)
+    default = record_audio(col, settings, tts)
+    given = record_audio(col, settings, tts, note_ids=[empty, markup_only])
 
-    assert result == NOTHING_DONE | {"skipped": [empty, markup_only], "remaining": 0}
+    assert default == NOTHING_DONE | {"remaining": 0}
+    assert given == NOTHING_DONE | {"skipped": [empty, markup_only], "remaining": 0}
     assert tts.texts == []
 
 
@@ -185,8 +187,23 @@ def test_notes_without_text_do_not_use_up_the_limit(col, deck, settings):
 
     result = record_audio(col, limited(settings, 2), FakeTTS())
 
-    assert result == NOTHING_DONE | {"recorded": ids, "remaining": 1}
+    assert result == NOTHING_DONE | {"recorded": ids, "remaining": 0}
     assert recording(col, empty) == ""
+
+
+def test_repeated_calls_finish_when_notes_without_text_exist(col, deck, settings):
+    spoken(deck, "")
+    ids = [spoken(deck, f"Sentence {n}.") for n in range(3)]
+    spoken(deck, "<br>")
+    tts = FakeTTS()
+
+    results = [record_audio(col, limited(settings, 2), tts) for _ in range(3)]
+
+    assert [(r["recorded"], r["skipped"], r["remaining"]) for r in results] == [
+        (ids[:2], [], 1),
+        (ids[2:], [], 0),
+        ([], [], 0),
+    ]
 
 
 def test_the_limit_applies_to_given_note_ids(col, deck, settings):
@@ -230,7 +247,7 @@ def test_a_dry_run_counts_and_changes_nothing(col, deck, settings):
 
     result = record_audio(col, settings, tts, dry_run=True)
 
-    assert result == NOTHING_DONE | {"remaining": 4, "characters": len(again)}
+    assert result == NOTHING_DONE | {"remaining": 3, "characters": len(again)}
     assert tts.texts == []
     assert [dict(col.get_note(i).items()) for i in ids] == fields
     assert col.db.scalar("select mod from col") == modified
@@ -250,12 +267,12 @@ def test_a_dry_run_counts_the_characters_of_one_limited_call(col, deck, settings
 
 
 def test_a_dry_run_needs_no_client(col, deck, settings):
-    note_id = spoken(deck, SENTENCE, "[sound:old.mp3]")
+    note_id = spoken(deck, SENTENCE, "[sound:el_0123.mp3]")
 
     result = record_audio(col, settings, None, note_ids=[note_id], dry_run=True)
 
     assert result["characters"] == len(SENTENCE)
-    assert recording(col, note_id) == "[sound:old.mp3]"
+    assert recording(col, note_id) == "[sound:el_0123.mp3]"
 
 
 # Which notes are recorded
@@ -316,7 +333,7 @@ def test_an_invalid_query_is_refused(col, deck, settings):
 
 
 def test_given_note_ids_are_recorded_again(col, deck, settings):
-    note_id = spoken(deck, SENTENCE, "[sound:old.mp3]")
+    note_id = spoken(deck, SENTENCE, "[sound:el_0123.mp3]")
 
     result = record_audio(col, settings, FakeTTS(), note_ids=[note_id])
 
@@ -442,6 +459,171 @@ def test_audio_with_nowhere_to_go_is_not_paid_for(col, deck, settings):
     assert failure["id"] == note_id
     assert "Missing" in failure["reason"]
     assert tts.texts == []
+
+
+# What a recording may replace, how long it may be and what a failure leaves
+
+FOREIGN = [
+    pytest.param('<img src="x.png">', id="image"),
+    pytest.param("[sound:other.mp3]", id="other sound"),
+    pytest.param("my own words", id="text"),
+    pytest.param("[sound:el_0123.mp3]<br>[sound:other.mp3]", id="beside ours"),
+]
+
+
+@pytest.mark.parametrize("content", FOREIGN)
+def test_a_field_with_foreign_content_is_left_alone(col, deck, settings, content):
+    note_id = spoken(deck, SENTENCE, content)
+    tts = FakeTTS()
+
+    dry = record_audio(col, settings, tts, note_ids=[note_id], dry_run=True)
+    result = record_audio(col, settings, tts, note_ids=[note_id])
+
+    assert dry["characters"] == 0
+    assert result["recorded"] == []
+    (failure,) = result["failed"]
+    assert failure["id"] == note_id
+    assert "clear it in Anki" in failure["reason"]
+    assert tts.texts == []
+    assert recording(col, note_id) == content
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[sound:el_0123456789abcdef.mp3]",
+        f"[sound:el_0123456789abcdef-{'a1' * 20}.mp3]",
+        " [sound:el_0123.mp3]\n[sound:el_4567.mp3] ",
+    ],
+)
+def test_an_earlier_recording_is_replaced(col, deck, settings, content):
+    note_id = spoken(deck, SENTENCE, content)
+
+    result = record_audio(col, settings, FakeTTS(), note_ids=[note_id])
+
+    assert result["recorded"] == [note_id]
+    assert recording(col, note_id) == f"[sound:{SENTENCE_FILE}]"
+
+
+def test_a_field_filled_during_the_recording_is_not_overwritten(col, deck, settings):
+    note_id = spoken(deck, SENTENCE)
+
+    def fill() -> None:
+        note = col.get_note(note_id)
+        note["Nagranie"] = "[sound:other.mp3]"
+        col.update_note(note)
+
+    result = record(col, settings, FakeTTS(), [note_id], sync=fill)
+
+    assert result["recorded"] == []
+    (failure,) = result["failed"]
+    assert failure["id"] == note_id
+    assert "clear it in Anki" in failure["reason"]
+    assert recording(col, note_id) == "[sound:other.mp3]"
+
+
+def test_a_text_over_500_characters_is_not_sent(col, deck, settings):
+    longest, too_long = "a" * 499 + ".", "b" * 500 + "."
+    fits = spoken(deck, longest)
+    refused = spoken(deck, too_long)
+    tts = FakeTTS()
+
+    dry = record_audio(col, settings, tts, dry_run=True)
+    result = record_audio(col, settings, tts)
+
+    assert dry["characters"] == 500
+    assert result["recorded"] == [fits]
+    (failure,) = result["failed"]
+    assert failure["id"] == refused
+    assert "500 characters" in failure["reason"]
+    assert tts.texts == [longest]
+    assert recording(col, refused) == ""
+
+
+def test_an_over_length_note_goes_behind_the_others(col, deck, settings):
+    too_long = spoken(deck, "b" * 501)
+    ids = [spoken(deck, "One."), spoken(deck, "Two.")]
+    tts = FakeTTS()
+
+    first = record_audio(col, limited(settings, 2), tts)
+    second = record_audio(col, limited(settings, 2), tts)
+
+    assert (first["recorded"], first["failed"], first["remaining"]) == (ids, [], 1)
+    assert [f["id"] for f in second["failed"]] == [too_long]
+    assert tts.texts == ["One.", "Two."]
+
+
+def test_rejected_notes_go_before_over_length_ones(col, deck, settings):
+    long = [spoken(deck, "b" * 501), spoken(deck, "c" * 501)]
+    bad = [spoken(deck, "Bad."), spoken(deck, "Worse.")]
+    rejected = set(bad)
+    tts = FakeTTS()
+
+    result = record_audio(col, limited(settings, 3), tts, rejected=rejected)
+
+    assert result["recorded"] == bad
+    assert [f["id"] for f in result["failed"]] == long[:1]
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_a_rejected_note_is_taken_after_the_others(col, deck, settings, status):
+    bad = spoken(deck, "Bad.")
+    good = spoken(deck, "Good.")
+    one = limited(settings, 1)
+    rejected: set[int] = set()
+
+    record_audio(col, one, FakeTTS({"Bad.": status}), rejected=rejected)
+    assert rejected == {bad}
+
+    result = record_audio(col, one, FakeTTS(), rejected=rejected)
+    assert (result["recorded"], result["remaining"]) == ([good], 1)
+    assert rejected == {bad}
+
+    record_audio(col, one, FakeTTS(), note_ids=[bad], rejected=rejected)
+    assert rejected == set()
+
+
+@pytest.mark.parametrize("status", [401, 402, 404, 429, 500])
+def test_a_failure_not_about_the_input_marks_no_note(col, deck, settings, status):
+    ids = [spoken(deck, f"Sentence {n}.") for n in range(3)]
+    rejected = {ids[2]}
+    tts = FakeTTS({"Sentence 0.": status})
+
+    record_audio(col, settings, tts, note_ids=ids[:2], rejected=rejected)
+
+    assert rejected == {ids[2]}
+
+
+def test_add_cards_marks_a_rejected_note(col, deck, settings):
+    col.decks.id(WORDS)
+    rejected: set[int] = set()
+    tts = FakeTTS({CARD_TEXTS[0]: 400})
+
+    result = add_cards(
+        col, settings, WORDS, CARDS, tts=tts, record_audio=True, rejected=rejected
+    )
+
+    assert rejected == {result["added"][0]}
+
+
+def test_a_partly_written_file_is_removed(col, deck, settings, monkeypatch):
+    note_id = spoken(deck, SENTENCE)
+    tts = FakeTTS()
+
+    def write_a_part(name: str, data: bytes) -> str:
+        (Path(col.media.dir()) / name).write_bytes(data[:2])
+        raise OSError("synthetic: disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(col.media, "write_data", write_a_part)
+        failed = record_audio(col, settings, tts)
+
+    assert failed["failed"] == [{"id": note_id, "reason": "cannot store the audio file"}]
+    assert media_files(col) == {}
+
+    assert record_audio(col, settings, tts)["recorded"] == [note_id]
+    assert tts.texts == [SENTENCE, SENTENCE]
+    assert media_files(col) == {SENTENCE_FILE: b"ID3" + SENTENCE.encode()}
 
 
 # The ElevenLabs client, against a stub on this machine
@@ -616,9 +798,11 @@ def test_no_answer_from_the_api_stops_the_batch(
     url = "http://127.0.0.1:1" if stall is None else stub.url
     ids = [spoken(deck, f"Sentence {n}.") for n in range(4)]
     tts = FirstThen(client(url))
+    rejected: set[int] = set()
 
-    result = record_audio(col, settings, tts)
+    result = record_audio(col, settings, tts, rejected=rejected)
 
+    assert rejected == set()
     reason = f"cannot reach ElevenLabs ({error})"
     assert result["recorded"] == ids[:1]
     assert result["failed"] == [{"id": i, "reason": reason} for i in ids[1:]]
@@ -632,11 +816,14 @@ def test_an_empty_answer_leaves_the_others(col, deck, settings, stub):
     stub.body = b""
     ids = [spoken(deck, f"Sentence {n}.") for n in range(3)]
 
-    result = record_audio(col, settings, client(stub.url))
+    rejected: set[int] = set()
+
+    result = record_audio(col, settings, client(stub.url), rejected=rejected)
 
     reason = "ElevenLabs returned no audio"
     assert result["failed"] == [{"id": i, "reason": reason} for i in ids]
     assert len(stub.requests) == 3
+    assert rejected == set(ids)
 
 
 def test_a_key_that_cannot_be_sent_is_not_quoted(stub):

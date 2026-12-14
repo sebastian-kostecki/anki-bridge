@@ -122,6 +122,42 @@ def _one_line(text: str) -> str:
     return " ".join(_lines(text))
 
 
+# The attribute that names a media file, per tag.
+_MEDIA_ATTRIBUTES = {
+    "audio": "src",
+    "img": "src",
+    "object": "data",
+    "source": "src",
+    "video": "src",
+}
+_SOUND = re.compile(r"(?i)\[sound:([^\]]+)\]")
+_REMOTE = re.compile(r"(?i)(https?|ftp)://")
+
+
+class _MediaReferences(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.names: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        wanted = _MEDIA_ATTRIBUTES.get(tag)
+        self.names += [value for key, value in attrs if key == wanted and value]
+
+
+def media_references(value: str) -> list[str]:
+    """The media files a raw field value refers to, remote addresses left out.
+
+    Not col.media.files_in_str: it misses video, a line break before src and
+    ">" in an earlier attribute, and it names the images generated for LaTeX,
+    which are not in the field.
+    """
+    parser = _MediaReferences()
+    parser.feed(value)
+    parser.close()
+    names = _SOUND.findall(value) + parser.names
+    return [name for name in names if not _REMOTE.match(name)]
+
+
 def _plain_line(html: str) -> str:
     return _one_line("".join(_extract(html).parts))
 
@@ -504,10 +540,17 @@ def _basic_card(card: Mapping, settings: Settings) -> NewCard:
     if "note" in text and variant != {"note"}:
         back += f"<br><small>{_html(text['note'])}</small>"
 
+    audio = text.get("audio", audio)
+    # A longer text would never be recorded.
+    if len(audio) > MAX_TEXT:
+        raise ValidationFailed(
+            f"the audio text takes at most {MAX_TEXT} characters: shorten example "
+            "or give a shorter audio"
+        )
     fields = {
         settings.field_front: front,
         settings.field_back: back,
-        settings.field_audio_text: _html(text.get("audio", audio)),
+        settings.field_audio_text: _html(audio),
         settings.field_audio_file: "",
     }
     return _checked(
@@ -536,12 +579,8 @@ def _cloze_card(card: Mapping, settings: Settings) -> NewCard:
     sentence = _check_phrase(_one_line(_CLOZE.sub(r"\1", cloze)), "cloze")
     hint = _check_text(given.get("hint"), "hint")
     audio = _check_text(given["audio"], "audio") if "audio" in given else sentence
-    # Kept as given, unless HTML would read a part of it as markup.
-    if _plain_line(cloze) != _one_line(cloze):
-        cloze = _html(cloze)
-
     fields = {
-        settings.cloze_field_text: cloze,
+        settings.cloze_field_text: _html(cloze),
         settings.cloze_field_hint: _html(hint),
         settings.field_audio_text: _html(audio),
         settings.field_audio_file: "",

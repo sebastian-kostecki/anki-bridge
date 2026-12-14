@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, MutableSet, Sequence
+from collections.abc import Set as AbstractSet
 
 # anki.collection must be imported before other anki modules.
 from anki.collection import Collection
@@ -29,6 +30,7 @@ from .cards import (
     cloze_gaps,
     get_notes,
     load_notes,
+    media_references,
     new_note,
     normalize_phrase,
     parent_deck_id,
@@ -99,6 +101,7 @@ def add_cards(
     tts: audio.TextToSpeech | None = None,
     record_audio: bool = False,
     sync: Callable[[], object] | None = None,
+    rejected: MutableSet[int] | None = None,
 ) -> dict:
     """Add the cards that are not in the collection yet, in the given order.
 
@@ -110,7 +113,8 @@ def add_cards(
     the result also has audio: {recorded, failed, remaining}. Call it then in a
     session(media=True), with the working copy's resync as sync (see
     audio.record): the new notes are uploaded before their audio file field is
-    set. Without a tts client nothing is added.
+    set. Without a tts client nothing is added. rejected is updated as
+    audio.record does.
     """
     if record_audio and tts is None:
         raise ValidationFailed(audio.NOT_CONFIGURED)
@@ -140,7 +144,7 @@ def add_cards(
 
     if record_audio:
         batch = added[: settings.max_audio_per_call]
-        outcome = audio.record(col, settings, tts, batch, sync)
+        outcome = audio.record(col, settings, tts, batch, sync, rejected)
         result["audio"] = {
             "recorded": outcome["recorded"],
             "failed": outcome["failed"],
@@ -175,6 +179,16 @@ def _check_gaps(
         raise ValidationFailed(f"the cloze text lacks {gaps} with something in it")
 
 
+def _check_media(key: str, before: str, after: str) -> None:
+    """Refuse a new value without a media file that the old one referred to."""
+    kept = set(media_references(after))
+    for name in media_references(before):
+        if name not in kept:
+            raise ValidationFailed(
+                f"{key} would lose {name}: keep the reference, or remove it in Anki"
+            )
+
+
 def update_note(
     col: Collection, settings: Settings, note_id: int, fields: Mapping[str, str]
 ) -> dict:
@@ -182,8 +196,9 @@ def update_note(
 
     For a cloze note, front is the cloze text and back the hint. The note must
     still read to an "en" and a "pl" afterwards, and a new cloze text must keep
-    every gap number the old one had, with at least one gap in any case;
-    otherwise nothing is saved. The audio file field is never touched.
+    every gap number the old one had, with at least one gap in any case, and a
+    new value must keep every media reference its field had; otherwise nothing
+    is saved. The audio file field is never touched.
 
     Returns the note as get_notes does, plus audio_outdated: true when the
     audio text changed, or when front or back changed and no audio was passed.
@@ -221,6 +236,9 @@ def update_note(
         if "front" in changed and note_type["name"] == settings.cloze_note_type:
             field = names["front"]
             _check_gaps(col, note_type, field, before[field], note[field])
+        for key in given:
+            if key in changed:
+                _check_media(key, before[names[key]], note[names[key]])
         col.update_note(note)
 
     outdated = "audio" in changed or ("audio" not in given and bool(changed))
@@ -268,11 +286,18 @@ def remove_tags(col: Collection, note_ids: Sequence[int], tags: Sequence[str]) -
     return {"notes_changed": col.tags.bulk_remove(ids, joined).count}
 
 
-def _unrecorded(col: Collection, settings: Settings, query: str | None) -> list[int]:
-    """Notes of the two note types under the parent deck with no recording.
+def _unrecorded(
+    col: Collection,
+    settings: Settings,
+    query: str | None,
+    rejected: AbstractSet[int],
+) -> list[int]:
+    """Notes of the two note types under the parent deck that can be recorded.
 
-    Oldest first, but notes with no audio text last: they are only skipped, and
-    must not use up the limit of every call.
+    They have no recording and have audio text. Oldest first, in three groups:
+    those not known to fail, then those in rejected, then those with a text over
+    the cap. The last cost no request and must not keep a rejected note, which
+    may have been fixed, from being tried again.
     """
     note_ids = {note_id for _, note_id in scope_cards(col, settings)}
     # Intersected here, so that no query can widen the selection.
@@ -284,15 +309,18 @@ def _unrecorded(col: Collection, settings: Settings, query: str | None) -> list[
 
     types = (settings.note_type, settings.cloze_note_type)
     field = settings.field_audio_file
-    notes = [
-        note
-        for note in map(col.get_note, sorted(note_ids))
-        if note.note_type()["name"] in types
-        and field in note.keys()
-        and not note[field].strip()
-    ]
-    notes.sort(key=lambda note: not audio.audio_text(note, settings))
-    return [note.id for note in notes]
+    order = []  # (group, note id)
+    for note in map(col.get_note, note_ids):
+        if (
+            note.note_type()["name"] in types
+            and field in note.keys()
+            and not note[field].strip()
+            and (text := audio.audio_text(note, settings))
+        ):
+            too_long = len(text) > audio.MAX_AUDIO_TEXT
+            group = 2 if too_long else int(note.id in rejected)
+            order.append((group, note.id))
+    return [note_id for _, note_id in sorted(order)]
 
 
 def record_audio(
@@ -303,11 +331,15 @@ def record_audio(
     query: str | None = None,
     dry_run: bool = False,
     sync: Callable[[], object] | None = None,
+    rejected: MutableSet[int] | None = None,
 ) -> dict:
     """Record at most max_audio_per_call notes.
 
-    Without note_ids: the notes under the parent deck that have no recording,
-    narrowed by query. note_ids are taken as given, also when recorded already.
+    Without note_ids: the notes under the parent deck that have no recording
+    and have audio text, narrowed by query; those known to fail go last (see
+    _unrecorded). note_ids are taken as given, also when recorded already.
+    rejected holds the ids of notes whose input was rejected before; it is
+    updated as audio.record does.
 
     Returns {recorded, skipped, failed, remaining}, remaining counting the
     selected notes beyond the limit. A dry run changes and calls nothing:
@@ -323,7 +355,7 @@ def record_audio(
         raise ValidationFailed(audio.NOT_CONFIGURED)
 
     if note_ids is None:
-        selected = _unrecorded(col, settings, query)
+        selected = _unrecorded(col, settings, query, rejected or set())
     else:
         selected = _unique_ids(col, note_ids)
     batch = selected[: settings.max_audio_per_call]
@@ -336,5 +368,5 @@ def record_audio(
             "remaining": len(selected),
             "characters": audio.characters(col, settings, batch),
         }
-    outcome = audio.record(col, settings, tts, batch, sync)
+    outcome = audio.record(col, settings, tts, batch, sync, rejected)
     return {**outcome, "remaining": len(selected) - len(batch)}
