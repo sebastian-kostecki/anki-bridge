@@ -369,7 +369,7 @@ None. No config, schema or volume change, and callers see the same results.
 
 #### Manual
 
-- [ ] 3.2 `/10x-impl-review` has no open critical finding and the PR is merged
-- [ ] 3.3 Deployed with `scripts/deploy.sh <full merge SHA>` in the private plan's window; `/health` answers 200
-- [ ] 3.4 A normal `add_cards` batch from the phone behaves as before: expected cards added, a known duplicate skipped, audio recorded
-- [ ] 3.5 F6 and F10 ticked in the archived `review-fixes.md`, the change noted in the plan status without deployment dates, and the change archived
+- [x] 3.2 `/10x-impl-review` has no open critical finding and the PR is merged
+- [x] 3.3 Deployed with `scripts/deploy.sh <full merge SHA>` in the private plan's window; `/health` answers 200
+- [x] 3.4 A normal `add_cards` batch from the phone behaves as before: expected cards added, a known duplicate skipped, audio recorded
+- [x] 3.5 F6 and F10 ticked in the archived `review-fixes.md`, the change noted in the plan status without deployment dates, and the change archived
