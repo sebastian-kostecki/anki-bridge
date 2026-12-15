@@ -14,7 +14,7 @@ dependencies = [
     # auth.py overrides a method of the GitHub provider and sets a private
     # attribute of OAuthProxy (the registration TTL): re-run the auth tests
     # on every upgrade.
-    "fastmcp==4.2.7",
+    "fastmcp==4.2.9",
     "PyYAML==6.0.4",
     "rapidfuzz==3.14.7",
 ]
