@@ -16,7 +16,7 @@ dependencies = [
     # on every upgrade.
     "fastmcp==4.2.7",
     "PyYAML==6.0.4",
-    "rapidfuzz==3.14.7",
+    "rapidfuzz==4.0.1",
 ]
 
 [project.optional-dependencies]
